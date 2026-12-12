@@ -14,7 +14,7 @@ from wiselink.store import RunCounts
 def test_defaults():
     s = Settings.from_env({})
     assert s.timezone.key == "America/Detroit"
-    assert (s.lookback_hours, s.backfill_days, s.max_uploads_per_run, s.wyze_mass_unit) == (72, 2, 50, "lb")
+    assert (s.lookback_hours, s.backfill_days, s.max_uploads_per_run, s.wyze_mass_unit) == (72, 2, 50, "kg")
 
 
 @pytest.mark.parametrize(
@@ -187,3 +187,26 @@ def test_wyze_account_locked_is_not_cooldown():
     reason = wyze_login_reason(E())
     assert "locked" in reason and "30 minutes" not in reason
     assert wyze_login_category(E()) == "wyze_login_failed"
+
+
+def test_legacy_lb_setting_is_refused():
+    """Devin review of #5: an upgraded install with WYZE_MASS_UNIT=lb must not upload kg as lb."""
+    import pytest
+
+    from wiselink.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="no longer supported"):
+        Settings.from_env({"WYZE_MASS_UNIT": "lb"})
+
+
+def test_database_root_cert_setting():
+    import pytest
+
+    from wiselink.errors import ConfigError
+
+    assert Settings.from_env({}).database_ssl_root_cert is None
+    pem = "-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----"
+    got = Settings.from_env({"DATABASE_SSL_ROOT_CERT": pem}).database_ssl_root_cert
+    assert got.startswith("-----BEGIN CERTIFICATE-----\nMIIB\n") and got.endswith("\n")
+    with pytest.raises(ConfigError):
+        Settings.from_env({"DATABASE_SSL_ROOT_CERT": "not a cert"})

@@ -74,6 +74,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Signing secrets live in this environment, limited to main (audit A1-8).
+    environment: release
     permissions:
       contents: write
     defaults:
@@ -98,7 +100,7 @@ jobs:
           # Never sign anything built without dependency checksum verification.
           test -f gradle/verification-metadata.xml || { echo "::error::verification-metadata.xml missing"; exit 1; }
           if [ -z "${KEYSTORE_B64}" ] || [ -z "${RELAY_KEYSTORE_PASSWORD}" ]; then
-            echo "::error::Set repository secrets RELAY_KEYSTORE_B64 and RELAY_KEYSTORE_PASSWORD (README: Relay app signing key)."
+            echo "::error::Add RELAY_KEYSTORE_B64 and RELAY_KEYSTORE_PASSWORD to the release environment (README: Relay app signing key)."
             exit 1
           fi
           export RELAY_KEYSTORE_FILE="${RUNNER_TEMP}/relay.p12"

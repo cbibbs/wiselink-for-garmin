@@ -19,6 +19,7 @@ from .store import RunCounts, Store
 
 log = logging.getLogger(__name__)
 UPLOAD_SPACING_SECONDS = 1.0
+MAX_CATCHUP = timedelta(days=30)  # how far back a run catches up after failures
 
 
 class Source(Protocol):
@@ -70,11 +71,19 @@ def run_sync(
     counts = result.counts
     run_id = None if dry_run else store.run_start()
     try:
-        first_run = not store.has_successful_run()
+        # The window reaches back to the last complete run, so failed or capped
+        # runs never leave weigh-ins behind (bounded by MAX_CATCHUP).
+        lookback = timedelta(hours=settings.lookback_hours)
+        last_complete = store.last_complete_run_started_at()
+        first_run = last_complete is None
         if first_run:
-            start = now - (timedelta(days=settings.backfill_days) if settings.backfill_days else timedelta(hours=1))
+            # Anchor the backfill on the first run ever, so capped or failed first
+            # runs never move the lower bound forward past unsent weigh-ins.
+            backfill = timedelta(days=settings.backfill_days) if settings.backfill_days else timedelta(hours=1)
+            anchor = min(store.first_run_started_at() or now, now)
+            start = max(anchor - backfill, now - max(backfill, MAX_CATCHUP))
         else:
-            start = now - timedelta(hours=settings.lookback_hours)
+            start = max(min(now - lookback, last_complete - lookback), now - MAX_CATCHUP)
         log.info("window %s .. %s (first_run=%s)", _minute(start, tz), _minute(now, tz), first_run)
 
         source.ensure_session()
@@ -107,6 +116,7 @@ def run_sync(
             if rj.measured_at and not dry_run and rj.measured_at not in by_instant:
                 store.ledger_insert_rejected(rj.key, rj.measured_at, rj.reason)
 
+        capped = False
         todo: list[WeighIn] = []
         seen_instants: set[datetime] = set()
         for w in sorted(weighins, key=lambda x: x.measured_at):
@@ -125,6 +135,7 @@ def run_sync(
                 len(todo),
             )
             todo = todo[: settings.max_uploads_per_run]
+            capped = True
 
         if todo:
             existing = sink.existing_weights(*local_date_range(todo, tz))
@@ -162,6 +173,8 @@ def run_sync(
         sink.persist_tokens()
         if new_rejections:
             result.outcome, result.category = "failed", "record_rejected"
+        elif capped:
+            result.category = "capped"  # still ok; the next run widens its window to finish
     except WiseLinkError as e:
         result.outcome, result.category = "failed", e.category
         log.error("run failed: %s", e.category)

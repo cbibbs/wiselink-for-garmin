@@ -36,6 +36,7 @@ class Settings:
     source: str
     relay_stale_hours: int
     database_url: str | None
+    database_ssl_root_cert: str | None
     encryption_key: str | None
     timezone: ZoneInfo
     lookback_hours: int
@@ -57,9 +58,13 @@ class Settings:
             tz = ZoneInfo(tz_name)
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise ConfigError("TIMEZONE must be an IANA timezone name") from e
-        unit = (env.get("WYZE_MASS_UNIT", "").strip() or "lb").lower()
+        unit = (env.get("WYZE_MASS_UNIT", "").strip() or "kg").lower()
+        if unit == "lb":
+            # Older releases read the SDK's pounds property; the adapter now reads raw kg
+            # (ADR-0006), so a leftover "lb" would understate every weight.
+            raise ConfigError("WYZE_MASS_UNIT=lb is no longer supported: Wyze records are read in kg. Remove it.")
         if unit not in MASS_UNITS:
-            raise ConfigError("WYZE_MASS_UNIT must be 'lb' or 'kg'")
+            raise ConfigError("WYZE_MASS_UNIT must be 'kg'")
         level = (env.get("LOG_LEVEL", "").strip() or "INFO").upper()
         if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
             raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
@@ -77,6 +82,7 @@ class Settings:
             source=source,
             relay_stale_hours=_int(env, "RELAY_STALE_HOURS", 26, 1, 720),
             database_url=_opt(env, "DATABASE_URL"),
+            database_ssl_root_cert=_root_cert(env),
             encryption_key=_opt(env, "WISELINK_ENCRYPTION_KEY"),
             timezone=tz,
             lookback_hours=_int(env, "LOOKBACK_HOURS", 72, 1, 720),
@@ -122,3 +128,14 @@ class Settings:
         if missing:
             raise ConfigError("missing required settings: " + ", ".join(missing))
         self.check_database_user()
+
+
+def _root_cert(env: dict[str, str]) -> str | None:
+    """PEM text of the database server's CA (Supabase: Database settings, SSL
+    configuration). When set, connections use sslmode=verify-full (audit A1-4)."""
+    pem = (env.get("DATABASE_SSL_ROOT_CERT") or "").strip().replace("\\n", "\n")
+    if not pem:
+        return None
+    if not pem.startswith("-----BEGIN CERTIFICATE-----") or "-----END CERTIFICATE-----" not in pem:
+        raise ConfigError("DATABASE_SSL_ROOT_CERT must be a PEM certificate (-----BEGIN CERTIFICATE----- ...)")
+    return pem + "\n"

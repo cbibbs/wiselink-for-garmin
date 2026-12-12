@@ -20,3 +20,14 @@ display setting.
 ## Follow-up
 Confirm with the maintainer's Scale Ultra data at the first end-to-end run and
 update this ADR.
+
+## Update (2026-12-12, security audit checkpoint 1)
+Reading the pinned wyze-sdk 2.3.18 source settled it: the API sends kilograms.
+`ScaleRecord.weight` is a property that always converts the stored value to
+pounds, while `muscle` and `bone_mineral` are passed through unconverted. The
+original code read the property, so with the old `lb` default weight was right
+but muscle and bone mass were divided by 2.2, and `kg` uploaded pounds as kg.
+The Wyze adapter now reads the raw `_weight` field so every mass field is in
+the API's unit, `WYZE_MASS_UNIT` defaults to `kg` and `lb` is refused with a
+migration message (a leftover `lb` would understate every weight), and a test uses a real
+`ScaleRecord`. `wiselink inspect` shows the raw values.

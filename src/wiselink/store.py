@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
 from . import crypto
 from .errors import LedgerError, SecretStoreError
+
+log = logging.getLogger(__name__)
 
 LEASE_SECONDS = 15 * 60
 
@@ -47,7 +50,8 @@ class Store(Protocol):
     def ledger_set(self, key: str, status: str, reason: str | None = None) -> None: ...
     def ledger_bump_attempts(self, key: str) -> None: ...
     def ledger_insert_rejected(self, key: str, measured_at: datetime, reason: str) -> None: ...
-    def has_successful_run(self) -> bool: ...
+    def last_complete_run_started_at(self) -> datetime | None: ...
+    def first_run_started_at(self) -> datetime | None: ...
     def run_start(self) -> int: ...
     def run_finish(self, run_id: int, outcome: str, category: str | None, counts: RunCounts) -> None: ...
     def status(self) -> dict[str, Any]: ...
@@ -110,13 +114,30 @@ class PostgresStore:
     transaction (autocommit) so a crash never loses an earlier write, which
     matters for rotated tokens (FR-9)."""
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, ssl_root_cert: str | None = None) -> None:
         import psycopg  # imported lazily so tests do not need a database
 
+        tls: dict[str, str] = {}
+        if ssl_root_cert:
+            # Verify the server certificate and host name against the given CA (audit A1-4).
+            import os
+            import tempfile
+
+            fd, path = tempfile.mkstemp(prefix="wiselink-ca-", suffix=".pem")
+            with os.fdopen(fd, "w") as f:
+                f.write(ssl_root_cert)
+            tls = {"sslmode": "verify-full", "sslrootcert": path}
+        else:
+            log.warning("database server certificate not verified; set DATABASE_SSL_ROOT_CERT (README step 2)")
         try:
-            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15)
+            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15, **tls)
         except psycopg.Error as e:
             raise LedgerError("could not connect to the database: " + connect_hint(e)) from e
+        finally:
+            if tls:
+                import os
+
+                os.unlink(tls["sslrootcert"])  # only needed during the TLS handshake
         self._psycopg = psycopg
 
     def close(self) -> None:
@@ -196,8 +217,18 @@ class PostgresStore:
             (key,),
         )
 
-    def has_successful_run(self) -> bool:
-        return bool(self._exec("select 1 from wiselink.run where outcome = 'ok' limit 1"))
+    def last_complete_run_started_at(self) -> datetime | None:
+        """Start of the latest run that finished ok and was not cut short by the upload cap."""
+        rows = self._exec(
+            "select started_at from wiselink.run where outcome = 'ok' and category is distinct from 'capped' "
+            "order by started_at desc limit 1"
+        )
+        return rows[0][0] if rows else None
+
+    def first_run_started_at(self) -> datetime | None:
+        """Start of the very first run, so a capped or failed backfill keeps its original lower bound."""
+        rows = self._exec("select min(started_at) from wiselink.run")
+        return rows[0][0] if rows else None
 
     def run_start(self) -> int:
         return int(self._exec("insert into wiselink.run default values returning id")[0][0])

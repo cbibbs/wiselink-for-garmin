@@ -34,7 +34,7 @@ def _open(settings: Settings) -> tuple[PostgresStore, SecretBox]:
     wlog.register_secret(settings.encryption_key)
     wlog.register_secret(settings.database_url)
     key = crypto.parse_key(settings.encryption_key)
-    store = PostgresStore(settings.database_url or "")
+    store = PostgresStore(settings.database_url or "", settings.database_ssl_root_cert)
     return store, SecretBox(store, key)
 
 

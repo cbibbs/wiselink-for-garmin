@@ -120,3 +120,17 @@ def test_fit_timestamp_is_utc_instant():
     enc = FitEncoderWeight()
     fit_epoch = datetime(1989, 12, 31, tzinfo=UTC)
     assert enc.timestamp(dt) == (w.measured_at - fit_epoch).total_seconds()
+
+
+def test_real_sdk_scale_record_stays_in_kg():
+    """Devin audit 1: ScaleRecord.weight converts to pounds; the adapter must read the raw kg."""
+    from wyze_sdk.models.devices.scales import ScaleRecord
+
+    from wiselink.wyze_source import raw_record
+
+    r = ScaleRecord(id="9", measure_ts=1_765_000_000_000, weight=80.0, bone_mineral=3.2, muscle=55.0, body_fat=22.0)
+    assert round(r.weight, 2) == 176.37  # the SDK property is pounds
+    w = map_record(raw_record(r), "kg")
+    assert w.weight_kg == 80.0
+    assert w.composition["bone_mass"] == 3.2 and w.composition["muscle_mass"] == 55.0
+    assert w.key == "wyze:9"

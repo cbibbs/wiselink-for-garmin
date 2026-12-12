@@ -13,7 +13,7 @@ android {
         // 29+: other apps can't read the clipboard in the background (pairing code holds the token).
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
+        versionCode = 4
         versionName = "0.2.0"
     }
 
