@@ -56,12 +56,12 @@ jobs:
           # Without a metadata file (first build, or on request) Gradle writes one
           # and it is printed for review; once committed, every artifact is checked.
           if [ "${WRITE}" = "true" ] || [ ! -f gradle/verification-metadata.xml ]; then
-            ./gradlew --no-daemon --write-verification-metadata sha256 assembleDebug testDebugUnitTest lintDebug
+            ./gradlew --no-daemon --write-verification-metadata sha256 assembleDebug assembleRelease testDebugUnitTest lintDebug
             echo "----- verification-metadata.xml (gzip+base64) -----"
             gzip -9c gradle/verification-metadata.xml | base64 -w0; echo
             echo "-----"
           else
-            ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+            ./gradlew --no-daemon assembleDebug assembleRelease testDebugUnitTest lintDebug
           fi
       - name: APK checksum
         run: |
@@ -89,10 +89,22 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
             fetch -q --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
-      - name: Build
+      - name: Build signed release APK
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_21_X64 }}
-        run: ./gradlew --no-daemon -q assembleDebug
+          KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
+          RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
+        run: |
+          # Never sign anything built without dependency checksum verification.
+          test -f gradle/verification-metadata.xml || { echo "::error::verification-metadata.xml missing"; exit 1; }
+          if [ -z "${KEYSTORE_B64}" ] || [ -z "${RELAY_KEYSTORE_PASSWORD}" ]; then
+            echo "::error::Set repository secrets RELAY_KEYSTORE_B64 and RELAY_KEYSTORE_PASSWORD (README: Relay app signing key)."
+            exit 1
+          fi
+          export RELAY_KEYSTORE_FILE="${RUNNER_TEMP}/relay.p12"
+          printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RELAY_KEYSTORE_FILE}"
+          ./gradlew --no-daemon -q assembleRelease
+          rm -f "${RELAY_KEYSTORE_FILE}"
       - name: Create release with APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,9 +112,9 @@ jobs:
           version="$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
           tag="relay-v${version}-${GITHUB_RUN_NUMBER}"
           apk="wiselink-relay-${version}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "${apk}"
+          cp app/build/outputs/apk/release/app-release.apk "${apk}"
           sum="$(sha256sum "${apk}" | cut -d' ' -f1)"
-          body="WiseLink Relay ${version} for Android (debug-signed, sideload). SHA-256: ${sum}"
+          body="WiseLink Relay ${version} for Android (sideload). SHA-256: ${sum}"
           id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" -f tag_name="${tag}" -f target_commitish="${GITHUB_SHA}" \
             -f name="WiseLink Relay ${version} (build ${GITHUB_RUN_NUMBER})" -f body="${body}" --jq .id)"
           curl -sSLf -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/vnd.android.package-archive" \
