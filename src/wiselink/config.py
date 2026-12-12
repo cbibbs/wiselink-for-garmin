@@ -82,6 +82,22 @@ class Settings:
             run_url=run_url,
         )
 
+    def check_database_user(self) -> None:
+        """Refuse to run as an owner or service role (ADR-0002)."""
+        from urllib.parse import urlsplit
+
+        if not self.database_url:
+            return
+        try:
+            user = (urlsplit(self.database_url).username or "").split(".", 1)[0]
+        except ValueError as e:
+            raise ConfigError("DATABASE_URL is not a valid URL") from e
+        if user in ("postgres", "supabase_admin", "service_role", "authenticator"):
+            raise ConfigError(
+                f"DATABASE_URL logs in as '{user}'; use the least-privilege role "
+                "wiselink_sync.<project-ref> instead (README step 2)"
+            )
+
     def require_runtime(self) -> None:
         """Check the values a sync run cannot work without."""
         missing = [
@@ -94,3 +110,4 @@ class Settings:
         ]
         if missing:
             raise ConfigError("missing required settings: " + ", ".join(missing))
+        self.check_database_user()

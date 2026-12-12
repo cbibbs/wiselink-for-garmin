@@ -84,3 +84,27 @@ def test_alert_message_has_no_sensitive_fields():
     text = message("failed", "garmin_auth_expired", RunCounts(1, 0, 0, 0), "https://github.com/o/r/actions/runs/1")
     assert "garmin_auth_expired" in text and "fetched=1" in text
     assert "kg" not in text and "@" not in text
+
+
+@pytest.mark.parametrize("user", ["postgres.abcdef", "postgres", "service_role"])
+def test_refuses_privileged_database_user(user):
+    s = Settings.from_env(
+        {"DATABASE_URL": f"postgresql://{user}:pw@host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"}
+    )
+    with pytest.raises(ConfigError, match="wiselink_sync"):
+        s.require_runtime()
+
+
+def test_accepts_wiselink_sync_user():
+    Settings.from_env(
+        {"DATABASE_URL": "postgresql://wiselink_sync.abcdef:pw@host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"}
+    ).require_runtime()
+
+
+def test_connect_hint_never_echoes_driver_text():
+    from wiselink.store import connect_hint
+
+    e = Exception('FATAL: password authentication failed for user "wiselink_sync.secretref" at 10.1.2.3')
+    hint = connect_hint(e)
+    assert "password rejected" in hint and "secretref" not in hint and "10.1.2.3" not in hint
+    assert connect_hint(Exception("weird")) == "Exception; check DATABASE_URL"
