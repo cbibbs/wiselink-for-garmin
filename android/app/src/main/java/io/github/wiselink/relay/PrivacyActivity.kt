@@ -12,6 +12,7 @@ class PrivacyActivity : ComponentActivity() {
         val pad = (16 * resources.displayMetrics.density).toInt()
         setContentView(
             ScrollView(this).apply {
+                fitsSystemWindows = true
                 addView(
                     TextView(this@PrivacyActivity).apply {
                         setPadding(pad, pad, pad, pad)

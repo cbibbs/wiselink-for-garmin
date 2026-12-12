@@ -15,6 +15,7 @@ import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkManager
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -46,7 +47,14 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { onClick() }
         }.also { col.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
 
-        status = TextView(this).apply { textSize = 16f }
+        col.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 24f
+        })
+        status = TextView(this).apply {
+            textSize = 16f
+            setPadding(0, pad / 2, 0, 0)
+        }
         col.addView(status)
 
         label("Ingest URL (https://<project-ref>.supabase.co/functions/v1/wiselink-ingest)")
@@ -78,7 +86,11 @@ class MainActivity : ComponentActivity() {
             status.text = "Sync queued. It runs when the phone is online."
         }
 
-        setContentView(ScrollView(this).apply { addView(col) })
+        // targetSdk 35+ draws edge to edge: keep content clear of the status and nav bars.
+        setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            addView(col)
+        })
         WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("wiselink-relay-now")
             .observe(this) { infos -> if (infos.any { it.state.isFinished }) refresh() }
     }
@@ -152,20 +164,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
+        val base = mutableListOf(
+            if (settings.hasToken && RelaySettings.validUrl(settings.endpoint)) "Set up: yes" else "Set up: no",
+            "Last sync: ${settings.lastResult}",
+        )
+        status.text = base.joinToString("\n")
+        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
+            status.text = (base + "Health Connect: not available").joinToString("\n")
+            return
+        }
         lifecycleScope.launch {
-            val lines = mutableListOf<String>()
-            lines += if (settings.hasToken && RelaySettings.validUrl(settings.endpoint)) "Set up: yes" else "Set up: no"
-            if (HealthConnectClient.getSdkStatus(this@MainActivity) == HealthConnectClient.SDK_AVAILABLE) {
-                val granted = HealthReader(HealthConnectClient.getOrCreate(this@MainActivity)).granted()
-                lines += "Health data access: " +
-                    if (granted.containsAll(HealthReader.DATA_PERMISSIONS)) "granted" else "not granted"
-                lines += "Background access: " +
-                    if (HealthReader.BACKGROUND_PERMISSION in granted) "granted" else "not granted (hourly sync can't read)"
-            } else {
-                lines += "Health Connect: not available"
+            val extra = try {
+                val granted = withTimeout(10_000) {
+                    HealthReader(HealthConnectClient.getOrCreate(this@MainActivity)).granted()
+                }
+                listOf(
+                    "Health data access: " +
+                        if (granted.containsAll(HealthReader.DATA_PERMISSIONS)) "granted" else "not granted",
+                    "Background access: " +
+                        if (HealthReader.BACKGROUND_PERMISSION in granted) "granted" else "not granted",
+                )
+            } catch (e: Exception) {
+                listOf("Health Connect status unavailable (${e.javaClass.simpleName})")
             }
-            lines += "Last sync: ${settings.lastResult}"
-            status.text = lines.joinToString("\n")
+            status.text = (base + extra).joinToString("\n")
         }
     }
 }
