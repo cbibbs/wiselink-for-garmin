@@ -159,6 +159,7 @@ def test_pairing_code_shape():
     assert pairing_code(url, token).split(" ") == ["wiselink-pair", "v1", url, token]
     assert valid_ingest_url(url)
     assert not valid_ingest_url(url + "/")
+    assert not valid_ingest_url(url + "\n")
     assert not valid_ingest_url("https://-bad.supabase.co/functions/v1/wiselink-ingest")
 
 

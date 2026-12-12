@@ -246,7 +246,7 @@ PAIRING_PREFIX = "wiselink-pair v1"
 
 
 def valid_ingest_url(url: str) -> bool:
-    return bool(_INGEST_URL_RE.match(url))
+    return bool(_INGEST_URL_RE.fullmatch(url))
 
 
 def ingest_url_from_database_url(database_url: str | None) -> str | None:
