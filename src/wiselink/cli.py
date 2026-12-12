@@ -13,7 +13,7 @@ from . import __version__, crypto
 from . import log as wlog
 from .alerts import notify
 from .config import Settings
-from .errors import ConfigError, WiseLinkError
+from .errors import ConfigError, WiseLinkError, WyzeAuthError
 from .store import PostgresStore, SecretBox, SecretRow
 
 log = logging.getLogger("wiselink")
@@ -73,6 +73,43 @@ def _prompt(label: str, secret: bool = False) -> str:
     return value
 
 
+def wyze_login_reason(exc: Exception) -> str:
+    """Explain a failed Wyze login using only Wyze's short error fields
+    (code and message), never the full response."""
+    data = getattr(exc, "response", None)
+    body = None
+    if data is not None and hasattr(data, "json"):
+        try:
+            body = data.json()
+        except ValueError:
+            body = None
+    elif isinstance(data, dict):
+        body = data
+    status = getattr(data, "status_code", None)
+    parts = []
+    if status:
+        parts.append(f"HTTP {status}")
+    if isinstance(body, dict):
+        for k in ("code", "errorCode"):
+            if body.get(k) not in (None, ""):
+                parts.append(f"code {body[k]}")
+                break
+        for k in ("description", "msg", "message"):
+            if isinstance(body.get(k), str) and body[k]:
+                parts.append(body[k][:200])
+                break
+    text = " ".join(parts) or type(exc).__name__
+    low = text.lower()
+    if "password" in low or "1000" in low:
+        text += (
+            ". Check the Wyze password. Accounts created with Google or Apple sign-in need a password "
+            "set first (Forgot password in the Wyze app)."
+        )
+    elif "key" in low or "api" in low:
+        text += ". Check the API key ID and key at https://developer-api-console.wyze.com/."
+    return text
+
+
 def cmd_auth_wyze(settings: Settings, args: argparse.Namespace) -> int:
     from wyze_sdk import Client
 
@@ -84,12 +121,15 @@ def cmd_auth_wyze(settings: Settings, args: argparse.Namespace) -> int:
     print(DISCLAIMER)
     print("Create an API key at https://developer-api-console.wyze.com/ first.")
     print("Your password and API key are used once to get tokens and are not stored.")
-    client = Client(
-        email=_prompt("Wyze email"),
-        password=_prompt("Wyze password", secret=True),
-        key_id=_prompt("Wyze API key ID", secret=True),
-        api_key=_prompt("Wyze API key", secret=True),
-    )  # wyze-sdk asks for a 2FA code itself if the account needs one
+    try:
+        client = Client(
+            email=_prompt("Wyze email"),
+            password=_prompt("Wyze password", secret=True),
+            key_id=_prompt("Wyze API key ID", secret=True),
+            api_key=_prompt("Wyze API key", secret=True),
+        )  # wyze-sdk asks for a 2FA code itself if the account needs one
+    except Exception as e:
+        raise WyzeAuthError("Wyze login failed: " + wyze_login_reason(e)) from e
     scales = client.scales.list()
     model = settings.wyze_scale_model
     if not model:

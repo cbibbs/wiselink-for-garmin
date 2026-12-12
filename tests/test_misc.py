@@ -125,3 +125,16 @@ def test_missing_user_refused():
     s = Settings.from_env({"DATABASE_URL": "postgresql://host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"})
     with pytest.raises(ConfigError):
         s.require_runtime()
+
+
+def test_wyze_login_reason_from_http_error():
+    import requests
+
+    from wiselink.cli import wyze_login_reason
+
+    resp = requests.Response()
+    resp.status_code = 400
+    resp._content = b'{"errorCode": 1000, "description": "UserNameOrPasswordError", "access_token": "zzz"}'
+    reason = wyze_login_reason(requests.HTTPError("400", response=resp))
+    assert "HTTP 400" in reason and "1000" in reason and "UserNameOrPasswordError" in reason
+    assert "Google" in reason and "zzz" not in reason
