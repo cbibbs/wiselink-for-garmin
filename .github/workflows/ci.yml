@@ -1,0 +1,64 @@
+# Tests and security checks. Runs without any secrets.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        env:
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
+            fetch -q --depth 1 "${GITHUB_SERVER_URL}/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - name: Install (hash-pinned)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps \
+            -r requirements.lock -r requirements-dev.lock
+      - name: Lint
+        run: .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+      - name: Tests
+        run: .venv/bin/pytest -q
+      - name: Bandit
+        run: .venv/bin/bandit -q -r src -c pyproject.toml
+      - name: pip-audit
+        run: .venv/bin/pip-audit --strict --require-hashes --disable-pip -r requirements.lock
+
+  secrets-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out full history
+        env:
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
+            fetch -q "${GITHUB_SERVER_URL}/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - name: gitleaks (pinned release, checksum verified)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -fsSLo gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks git --redact --no-banner --exit-code 1 .
