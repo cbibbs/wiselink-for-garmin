@@ -176,3 +176,14 @@ def test_blank_prompt_keeps_field_error(monkeypatch):
     monkeypatch.setattr(cli, "_in_ci", lambda: False)
     with pytest.raises(ConfigError, match="Wyze email is required"):
         cli.cmd_auth_wyze(Settings.from_env({}), None)
+
+
+def test_wyze_account_locked_is_not_cooldown():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    class E(Exception):
+        response = {"code": 1003, "msg": "UserIsLocked"}
+
+    reason = wyze_login_reason(E())
+    assert "locked" in reason and "30 minutes" not in reason
+    assert wyze_login_category(E()) == "wyze_login_failed"

@@ -100,8 +100,10 @@ def wyze_login_reason(exc: Exception) -> str:
                 break
     text = " ".join(parts) or type(exc).__name__
     low = text.lower()
-    if status == 429 or "too many" in low or "locked" in low:
+    if status == 429 or "too many" in low:
         text += ". Wyze is rate-limiting logins: wait at least 30 minutes before trying again (retries extend it)."
+    elif "userislocked" in low:
+        text += ". The Wyze account is locked: sign in to the Wyze app or contact Wyze support to unlock it first."
     elif "usernameorpassworderror" in low or "user name or password" in low or "password" in low:
         text += (
             ". Check the Wyze password. Accounts created with Google or Apple sign-in need a password "
