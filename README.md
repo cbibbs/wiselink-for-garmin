@@ -109,8 +109,10 @@ pip install --no-deps -e .
    ```
 4. Do **not** add the `wiselink` schema to the Data API's exposed schemas, and
    do not use the `service_role` key with WiseLink.
-4a. Verify the server's certificate: in Supabase open **Project Settings →
-   Database → SSL Configuration** and download the certificate. Its text
+4a. Verify the server's certificate: in Supabase open **Database → Settings**
+   (`https://supabase.com/dashboard/project/PROJECTREF/database/settings`),
+   and under **SSL Configuration** download the certificate
+   (`prod-ca-2021.crt`). Its text
    (`-----BEGIN CERTIFICATE-----` ...) goes into `DATABASE_SSL_ROOT_CERT`: a
    `production` environment **variable** in GitHub (it is public, not a
    secret) and, for local commands, your `.env` (on one line with `\n` for
