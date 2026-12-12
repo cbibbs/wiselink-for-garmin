@@ -213,8 +213,8 @@ class PostgresStore:
     def inbox_rows(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
         cols = ("source_id", "measured_at", "weight_kg", "body_fat_pct", "body_water_kg", "bone_kg", "bmr_kcal_day")
         rows = self._exec(
-            "select " + ", ".join(cols) + " from wiselink.inbox "  # noqa: S608 (fixed column names)
-            "where measured_at between %s and %s order by measured_at",
+            "select source_id, measured_at, weight_kg, body_fat_pct, body_water_kg, bone_kg, bmr_kcal_day "
+            "from wiselink.inbox where measured_at between %s and %s order by measured_at",
             (start, end),
         )
         return [dict(zip(cols, r, strict=True)) for r in rows]
