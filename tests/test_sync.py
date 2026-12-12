@@ -182,6 +182,17 @@ def test_capped_backfill_finishes_outside_lookback(store):
     assert sorted(w.key for w in sink.uploads) == ["wyze:1", "wyze:2", "wyze:3"]
 
 
+def test_capped_backfill_keeps_original_lower_bound(store):
+    """Devin review of #5: a record near the original backfill edge must not age out."""
+    s = Settings.from_env({"MAX_UPLOADS_PER_RUN": "1", "BACKFILL_DAYS": "1", "LOOKBACK_HOURS": "25"})
+    src = FakeSource([rec(1, 60 * 24 - 1), rec(2, 60 * 24 - 6), rec(3, 10), rec(4, 5)])
+    sink = FakeSink()
+    for h in range(5):
+        store.clock = NOW + timedelta(hours=h)
+        run_sync(s, store, src, sink, now=store.clock, sleep=lambda x: None)
+    assert sorted(w.key for w in sink.uploads) == ["wyze:1", "wyze:2", "wyze:3", "wyze:4"]
+
+
 def test_window_catches_up_after_failures(store):
     s = Settings.from_env({"LOOKBACK_HOURS": "6"})
     src = FakeSource([])

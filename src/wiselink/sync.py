@@ -77,7 +77,11 @@ def run_sync(
         last_complete = store.last_complete_run_started_at()
         first_run = last_complete is None
         if first_run:
-            start = now - (timedelta(days=settings.backfill_days) if settings.backfill_days else timedelta(hours=1))
+            # Anchor the backfill on the first run ever, so capped or failed first
+            # runs never move the lower bound forward past unsent weigh-ins.
+            backfill = timedelta(days=settings.backfill_days) if settings.backfill_days else timedelta(hours=1)
+            anchor = min(store.first_run_started_at() or now, now)
+            start = max(anchor - backfill, now - max(backfill, MAX_CATCHUP))
         else:
             start = max(min(now - lookback, last_complete - lookback), now - MAX_CATCHUP)
         log.info("window %s .. %s (first_run=%s)", _minute(start, tz), _minute(now, tz), first_run)

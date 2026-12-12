@@ -85,6 +85,9 @@ class MemoryStore:
         done = [r["started_at"] for r in self.runs if r["outcome"] == "ok" and r.get("category") != "capped"]
         return max(done) if done else None
 
+    def first_run_started_at(self):
+        return min((r["started_at"] for r in self.runs), default=None)
+
     def run_start(self) -> int:
         self.runs.append({"outcome": None, "started_at": self.clock})
         return len(self.runs) - 1

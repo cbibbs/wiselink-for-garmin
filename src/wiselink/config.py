@@ -58,8 +58,12 @@ class Settings:
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise ConfigError("TIMEZONE must be an IANA timezone name") from e
         unit = (env.get("WYZE_MASS_UNIT", "").strip() or "kg").lower()
+        if unit == "lb":
+            # Older releases read the SDK's pounds property; the adapter now reads raw kg
+            # (ADR-0006), so a leftover "lb" would understate every weight.
+            raise ConfigError("WYZE_MASS_UNIT=lb is no longer supported: Wyze records are read in kg. Remove it.")
         if unit not in MASS_UNITS:
-            raise ConfigError("WYZE_MASS_UNIT must be 'lb' or 'kg'")
+            raise ConfigError("WYZE_MASS_UNIT must be 'kg'")
         level = (env.get("LOG_LEVEL", "").strip() or "INFO").upper()
         if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
             raise ConfigError("LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")

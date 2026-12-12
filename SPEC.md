@@ -243,7 +243,7 @@ All via environment variables (see `.env.example`).
 | `LOOKBACK_HOURS` | `72` | 1 to 720 |
 | `BACKFILL_DAYS` | `2` | 0 to 365, first run only |
 | `MAX_UPLOADS_PER_RUN` | `50` | 1 to 500 |
-| `WYZE_MASS_UNIT` | `kg` | `kg` or `lb` (raw Wyze API unit) |
+| `WYZE_MASS_UNIT` | `kg` | `kg` only; `lb` is refused since v2.1 (ADR-0006) |
 | `WYZE_SCALE_MODEL` | auto | product model, for example `WL_SC2`; auto picks the account's only scale |
 | `WYZE_FAMILY_MEMBER_ID` | account user | for shared scales |
 | `ALERT_WEBHOOK_URL` | unset | POST `{"text": ...}` (works with ntfy, Slack, Discord-compatible endpoints) |

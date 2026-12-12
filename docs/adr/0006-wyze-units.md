@@ -28,5 +28,6 @@ pounds, while `muscle` and `bone_mineral` are passed through unconverted. The
 original code read the property, so with the old `lb` default weight was right
 but muscle and bone mass were divided by 2.2, and `kg` uploaded pounds as kg.
 The Wyze adapter now reads the raw `_weight` field so every mass field is in
-the API's unit, `WYZE_MASS_UNIT` defaults to `kg`, and a test uses a real
+the API's unit, `WYZE_MASS_UNIT` defaults to `kg` and `lb` is refused with a
+migration message (a leftover `lb` would understate every weight), and a test uses a real
 `ScaleRecord`. `wiselink inspect` shows the raw values.
