@@ -129,9 +129,12 @@ class WyzeSource:
         user = self._family_member_id or self._load().get("user_id")
         for attempt in (1, 2):
             try:
-                return list(
-                    self._client.scales.get_records(device_model=model, user_id=user, start_time=start, end_time=end)
-                )
+                return [
+                    raw_record(r)
+                    for r in self._client.scales.get_records(
+                        device_model=model, user_id=user, start_time=start, end_time=end
+                    )
+                ]
             except Exception as e:
                 if attempt == 1 and _is_token_error(e):
                     log.info("Wyze access token expired; refreshing")
@@ -141,3 +144,30 @@ class WyzeSource:
                     raise WyzeAuthError("Wyze rejected the session") from e
                 raise WyzeFetchError(f"Wyze record fetch failed ({type(e).__name__})") from e
         raise WyzeFetchError("unreachable")  # pragma: no cover
+
+
+# Fields the mapper reads. ScaleRecord.weight is a property that always converts
+# the API's kilograms to pounds, so the raw value is read from ``_weight``
+# instead and every mass field stays in the API's own unit (ADR-0006).
+_RAW_FIELDS = (
+    "id",
+    "measure_ts",
+    "body_fat",
+    "body_water",
+    "muscle",
+    "bone_mineral",
+    "bmr",
+    "metabolic_age",
+    "body_vfr",
+    "bmi",
+)
+
+
+def raw_record(record: Any) -> dict[str, Any]:
+    if isinstance(record, dict):
+        return dict(record)
+    if not hasattr(record, "_weight"):
+        return record  # already plain (tests, future SDKs)
+    out = {name: getattr(record, name, None) for name in _RAW_FIELDS}
+    out["weight"] = getattr(record, "_weight", None)
+    return out

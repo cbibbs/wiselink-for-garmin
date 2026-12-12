@@ -1,7 +1,14 @@
 // Run: WISELINK_INGEST_DB_URL=postgresql://postgres@localhost:54329/postgres \
 //      deno test --allow-env --allow-net supabase/functions/wiselink-ingest/
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { bearer, constantTimeEqual, parsePayload, sha256Hex, ValidationError } from "./validate.ts";
+import {
+  bearer,
+  constantTimeEqual,
+  parsePayload,
+  readLimited,
+  sha256Hex,
+  ValidationError,
+} from "./validate.ts";
 
 const good = {
   id: "abc-1",
@@ -49,6 +56,18 @@ Deno.test("rejects too many and wrong shapes", () => {
   assertThrows(() => parsePayload({ weighins: Array(201).fill(good) }, NOW), ValidationError);
   assertThrows(() => parsePayload([], NOW), ValidationError);
   assertThrows(() => parsePayload({}, NOW), ValidationError);
+});
+
+Deno.test("body reader stops at the limit without Content-Length", async () => {
+  const big = new ReadableStream({
+    start(c) {
+      for (let i = 0; i < 100; i++) c.enqueue(new Uint8Array(1024));
+      c.close();
+    },
+  });
+  const req = new Request("http://x", { method: "POST", body: big });
+  assertEquals(await readLimited(req, 64 * 1024), null);
+  assertEquals(await readLimited(new Request("http://x", { method: "POST", body: "{}" }), 64), "{}");
 });
 
 Deno.test("bearer parsing and constant-time compare", async () => {

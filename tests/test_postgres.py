@@ -68,10 +68,16 @@ def test_ledger_unique_instant(pg):
 def test_runs(pg):
     from wiselink.store import RunCounts
 
-    assert not pg.has_successful_run()
+    assert pg.last_complete_run_started_at() is None
+    rid = pg.run_start()
+    pg.run_finish(rid, "ok", "capped", RunCounts(1, 1, 0, 0))
+    assert pg.last_complete_run_started_at() is None  # capped runs are not complete
+    rid = pg.run_start()
+    pg.run_finish(rid, "failed", "garmin_unavailable", RunCounts())
+    assert pg.last_complete_run_started_at() is None
     rid = pg.run_start()
     pg.run_finish(rid, "ok", None, RunCounts(1, 1, 0, 0))
-    assert pg.has_successful_run()
+    assert pg.last_complete_run_started_at() is not None
     assert pg.status()["runs"][0][1] == "ok"
 
 
