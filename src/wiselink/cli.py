@@ -9,7 +9,6 @@ import os
 import re
 import sys
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
 
 from . import __version__, crypto
 from . import log as wlog
@@ -241,6 +240,13 @@ def cmd_inspect(settings: Settings, args: argparse.Namespace) -> int:
 
 INGEST_FUNCTION = "wiselink-ingest"
 _REF_RE = re.compile(r"^[a-z0-9]{20}$")
+# Must match Pairing.validUrl in the relay app.
+_INGEST_URL_RE = re.compile(r"^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?\.supabase\.co/functions/v1/[a-z0-9-]+$")
+PAIRING_PREFIX = "wiselink-pair v1"
+
+
+def valid_ingest_url(url: str) -> bool:
+    return bool(_INGEST_URL_RE.match(url))
 
 
 def ingest_url_from_database_url(database_url: str | None) -> str | None:
@@ -265,9 +271,11 @@ def ingest_url_from_database_url(database_url: str | None) -> str | None:
     return f"https://{ref}.supabase.co/functions/v1/{INGEST_FUNCTION}"
 
 
-def pairing_link(ingest_url: str, token: str) -> str:
-    """One string the relay app accepts by QR code, link or paste."""
-    return "wiselink-relay://pair?" + urlencode({"u": ingest_url, "t": token})
+def pairing_code(ingest_url: str, token: str) -> str:
+    """One line the relay app accepts by paste (e.g. after a camera QR scan).
+    Deliberately not a URI: a link could be opened by another app that claims
+    its scheme, and that app would receive the token."""
+    return f"{PAIRING_PREFIX} {ingest_url} {token}"
 
 
 def _print_qr(text: str) -> bool:
@@ -285,6 +293,11 @@ def cmd_relay_token(settings: Settings, args: argparse.Namespace) -> int:
     if _in_ci():
         raise ConfigError("relay-token prints a secret; run it on your own computer")
     ingest_url = args.url or ingest_url_from_database_url(settings.database_url)
+    # Check before rotating: a code the phone would reject must not cut off the old token.
+    if args.url and not valid_ingest_url(args.url):
+        raise ConfigError(
+            "--url must look like https://<project-ref>.supabase.co/functions/v1/wiselink-ingest (no trailing slash)"
+        )
     store, _ = _open(settings)
     token, digest = new_relay_token()
     store.set_relay_token_hash(digest)
@@ -298,15 +311,15 @@ def cmd_relay_token(settings: Settings, args: argparse.Namespace) -> int:
         print("Enter manually and use https://<your-project-ref>.supabase.co/functions/v1/wiselink-ingest")
         print("(or rerun with --url to get a pairing code).")
         return 0
-    link = pairing_link(ingest_url, token)
-    print("In the WiseLink Relay app, step 1 (Connect), either:")
-    print("  - scan this QR code with your phone's camera and tap Copy, then Paste pairing code, or")
-    print("  - send yourself the pairing code below and tap Paste pairing code.")
+    code = pairing_code(ingest_url, token)
+    print("In the WiseLink Relay app, step 1 (Connect): scan this QR code with your phone's")
+    print("camera, tap Copy text, then tap Paste pairing code. Or type/send the line below.")
     print()
-    if not _print_qr(link):
-        print("  (For a scannable QR code: pip install segno, then run this command again.)")
+    if not _print_qr(code):
+        print("  (For a scannable QR code: pip install --require-hashes --no-deps -r requirements-qr.lock,")
+        print("  then run this command again.)")
         print()
-    print(f"  {link}")
+    print(f"  {code}")
     print()
     print(f"Manual entry: URL {ingest_url}")
     print(f"              token {token}")

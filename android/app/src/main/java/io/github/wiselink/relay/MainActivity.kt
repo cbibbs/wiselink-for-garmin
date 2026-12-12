@@ -1,7 +1,6 @@
 package io.github.wiselink.relay
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
@@ -250,13 +249,6 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }
             }
-        if (savedInstanceState == null) handleLink(intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleLink(intent)
     }
 
     override fun onResume() {
@@ -331,33 +323,13 @@ class MainActivity : ComponentActivity() {
                 cm?.clearPrimaryClip()
             }
             Pairing.looksLikePairing(text) ->
-                say("That pairing code is incomplete. Copy the whole wiselink-relay://… line and try again.")
+                say("That pairing code is incomplete. Copy the whole wiselink-pair line and try again.")
             else ->
                 say(
                     "Nothing to paste yet. Run wiselink relay-token on your computer, scan its QR code with " +
                         "your phone's camera and tap Copy, then tap Paste pairing code.",
                 )
         }
-    }
-
-    /** A pairing link opened from outside the app: anyone can send one, so always ask first. */
-    private fun handleLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || !Pairing.SCHEME.equals(data.scheme, ignoreCase = true)) return
-        val pairing = Pairing.parse(data.toString())
-        if (pairing == null) {
-            say("That pairing link is incomplete. Run wiselink relay-token again and use the new code.")
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Connect to this server?")
-            .setMessage(
-                "Weigh-ins will be sent to Supabase project \"${pairing.projectRef}\".\n\n" +
-                    "Only continue if you just ran wiselink relay-token on your own computer.",
-            )
-            .setPositiveButton("Connect") { _, _ -> applyPairing(pairing) }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun applyPairing(p: Pairing) {
@@ -433,7 +405,14 @@ class MainActivity : ComponentActivity() {
 
     private fun openScaleApp() {
         val launch = packageManager.getLaunchIntentForPackage(settings.origin)
-        if (launch == null) say("The Wyze app isn't installed on this phone.") else startActivity(launch)
+        if (launch != null) return startActivity(launch)
+        say(
+            if (settings.origin == RelaySettings.DEFAULT_ORIGIN) {
+                "The Wyze app isn't installed on this phone."
+            } else {
+                "Open ${settings.origin} yourself and check its Health Connect sharing."
+            },
+        )
     }
 
     private fun batteryExempt(): Boolean =
@@ -464,7 +443,7 @@ class MainActivity : ComponentActivity() {
     private fun refresh() {
         val paired = settings.hasToken && RelaySettings.validUrl(settings.endpoint)
         if (paired) {
-            val ref = Pairing(settings.endpoint, "x").projectRef
+            val ref = Pairing.refOf(settings.endpoint)
             connect.show(
                 State.OK,
                 "Connected to Supabase project $ref.",
@@ -475,7 +454,7 @@ class MainActivity : ComponentActivity() {
             connect.show(
                 State.TODO,
                 "On your computer run  wiselink relay-token . Scan its QR code with your phone's camera and " +
-                    "tap Copy (or send yourself the code), then:",
+                    "tap Copy text (or send yourself the code), then:",
                 primary("Paste pairing code") { pasteCode() },
                 secondary("Enter manually") { toggleManual() },
             )

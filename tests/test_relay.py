@@ -151,13 +151,30 @@ def test_ingest_url_from_pooler_and_direct_urls():
     assert ingest_url_from_database_url(None) is None
 
 
-def test_pairing_link_round_trips():
-    from urllib.parse import parse_qs, urlsplit
-
-    from wiselink.cli import pairing_link
+def test_pairing_code_shape():
+    from wiselink.cli import pairing_code, valid_ingest_url
 
     url = "https://ghjbcovcnovpakjqamyx.supabase.co/functions/v1/wiselink-ingest"
     token, _ = new_relay_token()
-    parts = urlsplit(pairing_link(url, token))
-    assert (parts.scheme, parts.netloc) == ("wiselink-relay", "pair")
-    assert parse_qs(parts.query) == {"u": [url], "t": [token]}
+    assert pairing_code(url, token).split(" ") == ["wiselink-pair", "v1", url, token]
+    assert valid_ingest_url(url)
+    assert not valid_ingest_url(url + "/")
+    assert not valid_ingest_url("https://-bad.supabase.co/functions/v1/wiselink-ingest")
+
+
+def test_bad_url_override_keeps_old_token(monkeypatch):
+    import argparse
+
+    import pytest
+
+    from wiselink import cli
+    from wiselink.errors import ConfigError
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    opened = []
+    monkeypatch.setattr(cli, "_open", lambda s: opened.append(s))
+    args = argparse.Namespace(url="https://ghjbcovcnovpakjqamyx.supabase.co/functions/v1/wiselink-ingest/")
+    with pytest.raises(ConfigError):
+        cli.cmd_relay_token(cli.Settings.from_env({}), args)
+    assert opened == []

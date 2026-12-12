@@ -51,7 +51,7 @@ The full specification is [SPEC.md](SPEC.md). Design decisions are in
 
 ## What you need
 
-- A Wyze smart scale set up in the Wyze app on an **Android phone** (Android 9
+- A Wyze smart scale set up in the Wyze app on an **Android phone** (Android 10
   or newer), with Health Connect sharing turned on in the Wyze app.
   To check: open Health Connect, **App permissions → Wyze** should be allowed
   to write Weight and body measurements, and **Data and access → Body
@@ -136,7 +136,7 @@ set -a && . ./.env && set +a
 ### 4. Log in to Garmin and create the relay pairing code (on your computer)
 
 ```sh
-pip install segno      # optional: lets relay-token draw a QR code in the terminal
+pip install --require-hashes --no-deps -r requirements-qr.lock  # optional: QR code in the terminal
 wiselink auth garmin   # email, password, and the MFA code Garmin sends, if enabled
 wiselink relay-token   # prints a new pairing code (and QR code) once; only the token's hash is stored
 ```
@@ -144,9 +144,10 @@ wiselink relay-token   # prints a new pairing code (and QR code) once; only the 
 Your Garmin password is used once to obtain tokens and is **not stored
 anywhere**. The resulting tokens are encrypted and saved in Supabase. Keep the
 pairing code on screen for the next step (running `relay-token` again replaces
-it). The pairing code is a `wiselink-relay://pair?...` link that holds the
-ingest URL (worked out from `DATABASE_URL`, or pass `--url`) and the relay
-token, so nothing needs to be typed on the phone.
+it). The pairing code is one line, `wiselink-pair v1 <ingest URL> <token>`,
+with the ingest URL worked out from `DATABASE_URL` (or pass `--url`), so
+nothing needs to be typed on the phone. It is not a link on purpose: another
+app could claim a link and receive the token.
 
 ### 5. Install the relay app on your phone
 
@@ -157,10 +158,10 @@ token, so nothing needs to be typed on the phone.
 2. Open **WiseLink Relay**. It shows a four-step setup checklist; each step
    turns green when it is done.
    1. **Connect to your WiseLink server**: scan the QR code from step 4 with
-      the phone's camera and tap **Copy** (or send yourself the pairing code
-      any way you like), then tap **Paste pairing code**. Opening the
-      `wiselink-relay://` link on the phone also works; the app asks before it
-      uses it. **Enter manually** still takes the URL and token separately.
+      the phone's camera and tap **Copy text** (or send yourself the pairing
+      code any way you like), then tap **Paste pairing code**. The app clears
+      the clipboard afterwards. **Enter manually** still takes the URL and
+      token separately.
    2. **Allow Health Connect access**: allow all items, including **Access
       data in the background**.
    3. **Wyze is sharing weigh-ins**: shows your latest weigh-in from the Wyze
