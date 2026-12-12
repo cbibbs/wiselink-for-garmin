@@ -1,6 +1,6 @@
 // WiseLink relay ingest (ADR-0008). Accepts weigh-ins from the Android relay
 // app and stores them in wiselink.inbox. Logs only counts and status codes.
-import postgres from "npm:postgres@3.4.11";
+import postgres from "postgres";
 import {
   bearer,
   constantTimeEqual,

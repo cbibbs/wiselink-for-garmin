@@ -1,6 +1,6 @@
 // Run: WISELINK_INGEST_DB_URL=postgresql://postgres@localhost:54329/postgres \
 //      deno test --allow-env --allow-net supabase/functions/wiselink-ingest/
-import { assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1.0.14";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { bearer, constantTimeEqual, parsePayload, sha256Hex, ValidationError } from "./validate.ts";
 
 const good = {
@@ -65,7 +65,7 @@ Deno.test({
   name: "handler end to end against Postgres",
   ignore: !DB,
   async fn() {
-    const postgres = (await import("npm:postgres@3.4.11")).default;
+    const postgres = (await import("postgres")).default;
     const admin = postgres(DB!, { max: 1 });
     const token = "t".repeat(43);
     await admin`delete from wiselink.inbox`;
