@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         token = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        updateTokenHint()
         col.addView(token)
 
         label("Scale app package (Wyze is com.hualai)")
@@ -107,8 +108,14 @@ class MainActivity : ComponentActivity() {
         settings.origin = pkg.ifEmpty { RelaySettings.DEFAULT_ORIGIN }
         if (tok.isNotEmpty()) settings.saveToken(tok)
         token.setText("")
+        updateTokenHint()
         SyncWorker.schedule(this)
         refresh()
+    }
+
+    /** The saved token is never shown; say that one is stored. */
+    private fun updateTokenHint() {
+        token.hint = if (settings.hasToken) "Token saved (paste a new one only to replace it)" else "Paste the relay token"
     }
 
     private fun healthAvailable(): Boolean {
