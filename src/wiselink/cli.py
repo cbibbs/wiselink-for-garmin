@@ -50,12 +50,27 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         result = RunResult("failed", e.category, RunCounts())
     else:
         try:
-            source = WyzeSource(
-                box,
-                scale_model=settings.wyze_scale_model,
-                family_member_id=settings.wyze_family_member_id,
+            if settings.source == "relay":
+                from .relay_source import RelaySource
+
+                source = RelaySource(store, stale_hours=settings.relay_stale_hours)
+                mass_unit = "kg"
+            else:
+                source = WyzeSource(
+                    box,
+                    scale_model=settings.wyze_scale_model,
+                    family_member_id=settings.wyze_family_member_id,
+                )
+                mass_unit = settings.wyze_mass_unit
+            result = run_sync(
+                settings,
+                store,
+                source,
+                GarminSink(box),
+                now=datetime.now(UTC),
+                dry_run=args.dry_run,
+                mass_unit=mass_unit,
             )
-            result = run_sync(settings, store, source, GarminSink(box), now=datetime.now(UTC), dry_run=args.dry_run)
         except WiseLinkError as e:  # lease or ledger failure before the run started
             log.error("run failed: %s", e.category)
             result = RunResult("failed", e.category, RunCounts())
@@ -189,9 +204,14 @@ def cmd_inspect(settings: Settings, args: argparse.Namespace) -> int:
     if _in_ci():
         raise ConfigError("inspect prints health data and must not run in CI")
     store, box = _open(settings)
-    source = WyzeSource(box, scale_model=settings.wyze_scale_model, family_member_id=settings.wyze_family_member_id)
     now = datetime.now(UTC)
-    records = source.fetch(now - timedelta(days=args.days), now)
+    if settings.source == "relay":
+        from .relay_source import inbox_to_record
+
+        records = [inbox_to_record(r) for r in store.inbox_rows(now - timedelta(days=args.days), now)]
+    else:
+        source = WyzeSource(box, scale_model=settings.wyze_scale_model, family_member_id=settings.wyze_family_member_id)
+        records = source.fetch(now - timedelta(days=args.days), now)
     fields = (
         "weight",
         "body_fat",
@@ -207,10 +227,31 @@ def cmd_inspect(settings: Settings, args: argparse.Namespace) -> int:
     for r in records:
         when = measured_at(r)
         local = when.astimezone(settings.timezone).strftime("%Y-%m-%d %H:%M %Z") if when else "?"
-        values = ", ".join(f"{f}={getattr(r, f, None)}" for f in fields)
+        values = ", ".join(f"{f}={r.get(f) if isinstance(r, dict) else getattr(r, f, None)}" for f in fields)
         print(f"- {local}: {values}")
-    print(f"WYZE_MASS_UNIT is currently '{settings.wyze_mass_unit}'.")
+    if settings.source == "wyze":
+        print(f"WYZE_MASS_UNIT is currently '{settings.wyze_mass_unit}'.")
+    else:
+        print("Relay values are in kg; body_water is shown as percent of weight.")
     store.close()
+    return 0
+
+
+def cmd_relay_token(settings: Settings, args: argparse.Namespace) -> int:
+    from .relay_source import new_relay_token
+
+    if _in_ci():
+        raise ConfigError("relay-token prints a secret; run it on your own computer")
+    store, _ = _open(settings)
+    token, digest = new_relay_token()
+    store.set_relay_token_hash(digest)
+    store.close()
+    print("New relay token (shown once; any previous token stops working now):")
+    print()
+    print(f"  {token}")
+    print()
+    print("Enter it in the WiseLink Relay app on your phone, together with the ingest URL:")
+    print("  https://<your-project-ref>.supabase.co/functions/v1/wiselink-ingest")
     return 0
 
 
@@ -221,6 +262,11 @@ def cmd_status(settings: Settings, args: argparse.Namespace) -> int:
     print("Ledger:", ", ".join(f"{k}={v}" for k, v in sorted(st["ledger"].items())) or "empty")
     for name, updated in sorted(st["secrets_updated"].items()):
         print(f"Secret '{name}' last stored {updated:%Y-%m-%d %H:%M %Z}")
+    relay = st.get("relay")
+    if relay:
+        seen = relay["last_seen_at"]
+        when = seen.astimezone(settings.timezone).strftime("%Y-%m-%d %H:%M %Z") if seen else "never"
+        print(f"Phone relay last checked in: {when} (sent {relay['last_count'] or 0} weigh-in(s))")
     print("Recent runs:")
     for started, outcome, category, fetched, uploaded, reconciled, rejected in st["runs"]:
         local = started.astimezone(settings.timezone).strftime("%Y-%m-%d %H:%M %Z")
@@ -269,6 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
     i.set_defaults(func=cmd_inspect)
     sub.add_parser("status", help="recent runs and ledger counts").set_defaults(func=cmd_status)
     sub.add_parser("keygen", help="print a new encryption key").set_defaults(func=cmd_keygen)
+    sub.add_parser("relay-token", help="create the phone relay token (run locally)").set_defaults(func=cmd_relay_token)
     sub.add_parser("rotate-key", help="re-encrypt secrets with WISELINK_NEW_ENCRYPTION_KEY").set_defaults(
         func=cmd_rotate_key
     )

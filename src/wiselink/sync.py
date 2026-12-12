@@ -58,6 +58,7 @@ def run_sync(
     now: datetime,
     dry_run: bool = False,
     sleep: Callable[[float], None] = time.sleep,
+    mass_unit: str | None = None,
 ) -> RunResult:
     tz = settings.timezone
     holder = uuid.uuid4().hex
@@ -83,7 +84,7 @@ def run_sync(
 
         mapped: dict[str, WeighIn | Rejected] = {}
         for r in records:
-            m = map_record(r, settings.wyze_mass_unit)
+            m = map_record(r, mass_unit or settings.wyze_mass_unit)
             mapped.setdefault(m.key, m)
 
         weighins = [m for m in mapped.values() if isinstance(m, WeighIn)]

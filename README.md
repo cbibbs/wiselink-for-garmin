@@ -14,24 +14,36 @@ Connect**, including body composition, on free infrastructure you control.
 ## How it works
 
 ```
- Wyze scale ──► Wyze cloud ──(hourly, GitHub Actions)──► WiseLink ──► Garmin Connect
-                                                         │    ▲         (FIT weight upload,
-                                                         ▼    │          like an Index scale)
-                                         Supabase Postgres: encrypted tokens,
-                                         dedupe ledger, run history
+ Wyze scale ─► Wyze app ─► Health Connect ─► WiseLink Relay app ──(hourly HTTPS)──► Supabase
+                           (on your Android phone)                                 Edge Function
+                                                                                        │
+                                                                                        ▼
+ Garmin Connect ◄──(FIT weight upload)── WiseLink sync ◄──(hourly, GitHub Actions)── Postgres inbox,
+                                                                                    ledger, tokens
 ```
 
-1. A GitHub Actions workflow runs every hour.
-2. It loads your Wyze and Garmin session tokens from Supabase and decrypts
-   them with a key that lives only in GitHub secrets.
-3. It fetches recent Wyze scale records (default: last 72 hours).
-4. Each record not yet synced is converted to a FIT weight-scale file with
-   weight and whatever body composition the scale measured (body fat, water,
-   muscle mass, bone mass, BMR, metabolic age, visceral fat rating, BMI) and
-   uploaded to Garmin Connect.
-5. It records each weigh-in in a ledger so nothing is ever posted twice, even
-   across crashes and overlapping runs.
-6. If anything fails, the workflow run fails and GitHub emails you.
+1. The Wyze app writes each weigh-in to Android **Health Connect**.
+2. The **WiseLink Relay** app on the same phone reads the last 7 days of weight
+   and body composition written by the Wyze app, once an hour, and posts them
+   to an Edge Function in your own Supabase project. Each post also counts as a
+   heartbeat.
+3. A GitHub Actions workflow runs every hour, reads new weigh-ins from the
+   Supabase inbox, converts each to a FIT weight-scale file, and uploads it to
+   Garmin Connect with your stored Garmin session.
+4. A ledger makes sure nothing is ever posted twice, even across crashes,
+   overlapping runs and repeated relay posts.
+5. If anything fails, or the phone has not checked in for 26 hours, the
+   workflow run fails and GitHub emails you.
+
+Why a phone relay? Wyze's cloud login API is rate limited per IP address and
+does not support accounts that use emailed 2FA codes, so logging in from a
+server is not dependable ([ADR-0008](docs/adr/0008-health-connect-relay.md)).
+Reading the Wyze cloud directly is still supported; see
+"[Wyze cloud source](#alternative-wyze-cloud-source)".
+
+What reaches Garmin: weight, body fat %, body water %, bone mass and BMR.
+Health Connect has no muscle mass, visceral fat or metabolic age, so those are
+not sent.
 
 The full specification is [SPEC.md](SPEC.md). Design decisions are in
 [docs/adr](docs/adr) and summarized in the
@@ -39,12 +51,14 @@ The full specification is [SPEC.md](SPEC.md). Design decisions are in
 
 ## What you need
 
-- A Wyze smart scale (Scale S, X, Ultra, or BodyScan models) set up in the Wyze app.
-- A Wyze API key: sign in at the [Wyze developer console](https://developer-api-console.wyze.com/)
-  and create a key. You get a **key ID** and an **API key**.
+- A Wyze smart scale set up in the Wyze app on an **Android phone** (Android 9
+  or newer), with Health Connect sharing turned on in the Wyze app.
+  To check: open Health Connect, **App permissions → Wyze** should be allowed
+  to write Weight and body measurements, and **Data and access → Body
+  measurements → Weight** should list your weigh-ins.
 - A Garmin Connect account (MFA on or off both work).
 - A GitHub account and a free [Supabase](https://supabase.com) project.
-- Python 3.12 or newer on your own computer, for the one-time login.
+- Python 3.12 or newer on your own computer, for the one-time setup commands.
 
 Cost: $0. An hourly run takes about a minute, which fits GitHub's free tier
 for public and private repos.
@@ -76,22 +90,33 @@ pip install --no-deps -e .
 ### 2. Database (Supabase)
 
 1. In your Supabase project open **SQL Editor**, paste
-   [`sql/001_schema.sql`](sql/001_schema.sql), and run it. It creates a
-   `wiselink` schema and a `wiselink_sync` login role that can only read and
-   write WiseLink's own tables.
-2. Set a password for that role (generate a long random one):
+   [`sql/001_schema.sql`](sql/001_schema.sql), and run it. Then do the same
+   with [`sql/002_relay.sql`](sql/002_relay.sql). They create a `wiselink`
+   schema, a `wiselink_sync` login role that can only use WiseLink's own
+   tables, and a `wiselink_ingest` role (no login) that can only add rows to
+   the relay inbox.
+2. Set a password for the sync role (generate a long random one):
    ```sql
    alter role wiselink_sync with password 'PASTE-A-LONG-RANDOM-PASSWORD';
    ```
-3. Build the connection string. In Supabase click **Connect**, choose
-   **Session pooler** (GitHub runners need IPv4), and copy the URI. Replace
-   the user `postgres.PROJECTREF` with `wiselink_sync.PROJECTREF`, put in the
-   role password, and add `?sslmode=require`:
+3. Build the connection string. In Supabase click **Connect**, open the
+   **Direct / Connection string** tile, choose **Session pooler** (GitHub
+   runners need IPv4), and copy the URI. Replace the user
+   `postgres.PROJECTREF` with `wiselink_sync.PROJECTREF`, put in the role
+   password, and add `?sslmode=require`:
    ```
    postgresql://wiselink_sync.PROJECTREF:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres?sslmode=require
    ```
 4. Do **not** add the `wiselink` schema to the Data API's exposed schemas, and
    do not use the `service_role` key with WiseLink.
+5. Deploy the ingest function with the
+   [Supabase CLI](https://supabase.com/docs/guides/cli):
+   ```sh
+   supabase functions deploy wiselink-ingest --project-ref PROJECTREF --no-verify-jwt
+   ```
+   It needs no secrets of its own: it uses Supabase's built-in database URL
+   and immediately switches to the `wiselink_ingest` role. JWT verification is
+   off because the relay authenticates with its own token (checked by hash).
 
 ### 3. Local configuration
 
@@ -108,31 +133,37 @@ decrypted. Then load it:
 set -a && . ./.env && set +a
 ```
 
-### 4. Log in once (on your computer)
+### 4. Log in to Garmin and create the relay token (on your computer)
 
 ```sh
-wiselink auth wyze     # email, password, API key ID, API key, and a 2FA code if enabled
 wiselink auth garmin   # email, password, and the MFA code Garmin sends, if enabled
+wiselink relay-token   # prints a new relay token once; only its hash is stored
 ```
 
-Your passwords and API key are used once to obtain tokens and are **not
-stored anywhere**. The resulting tokens are encrypted and saved in Supabase.
+Your Garmin password is used once to obtain tokens and is **not stored
+anywhere**. The resulting tokens are encrypted and saved in Supabase. Keep the
+relay token on screen for the next step (running `relay-token` again replaces
+it).
 
-### 5. Check units and do a dry run
+### 5. Install the relay app on your phone
 
-```sh
-wiselink inspect       # shows your last two weeks of raw scale values
-```
+1. Download the latest `wiselink-relay-*.apk` from this repository's
+   **Releases** (or build it: `cd android && ./gradlew assembleDebug`). The
+   release notes list its SHA-256. Allow your browser to install apps when
+   Android asks.
+2. Open **WiseLink Relay** and enter:
+   - **Ingest URL**: `https://PROJECTREF.supabase.co/functions/v1/wiselink-ingest`
+   - **Relay token**: the token from step 4
+   - **Scale app package**: leave `com.hualai` (the Wyze app). **Find scale
+     app** lists which apps wrote weights if you need to check.
+3. Tap **Save**, then **Grant Health Connect access** and allow all items,
+   including **Access data in the background**.
+4. Tap **Sync now**. "Last sync" should say how many weigh-ins were sent.
+   `wiselink status` on your computer shows the relay's last check-in.
 
-Compare the weights with the Wyze app. If they match in pounds, keep the
-default `WYZE_MASS_UNIT=lb`; if they are in kilograms, set
-`WYZE_MASS_UNIT=kg`. Then:
-
-```sh
-wiselink sync --dry-run
-```
-
-It lists what would be uploaded and writes nothing to Garmin.
+Android may stop background work for apps it considers unused. If check-ins
+stop, open the app once, and in Android's app settings set its battery usage to
+**Unrestricted**.
 
 ### 6. GitHub configuration
 
@@ -148,8 +179,10 @@ branch. Add these **environment secrets**:
 | `ALERT_WEBHOOK_URL` | optional, see "Alerts" |
 
 Optional **environment variables** (same page): `TIMEZONE` (default
-`America/Detroit`), `WYZE_MASS_UNIT`, `LOOKBACK_HOURS`, `BACKFILL_DAYS`,
-`MAX_UPLOADS_PER_RUN`, `WYZE_SCALE_MODEL`, `WYZE_FAMILY_MEMBER_ID`. See
+`America/Detroit`), `RELAY_STALE_HOURS` (default 26), `LOOKBACK_HOURS`,
+`BACKFILL_DAYS`, `MAX_UPLOADS_PER_RUN`, and for the Wyze cloud source
+`WISELINK_SOURCE=wyze`, `WYZE_MASS_UNIT`, `WYZE_SCALE_MODEL`,
+`WYZE_FAMILY_MEMBER_ID`. See
 [SPEC section 9](SPEC.md#9-configuration).
 
 ### 7. Turn it on
@@ -160,8 +193,9 @@ backfills the last `BACKFILL_DAYS` (default 2) days.
 
 ### 8. Verify
 
-Step on the scale, wait for it to appear in the Wyze app, then wait for the
-next hourly run (or run the workflow by hand). In Garmin Connect, open
+Step on the scale and wait for it to appear in the Wyze app. Then tap **Sync
+now** in the relay app and run the **sync** workflow by hand (or wait for the
+next hourly runs). In Garmin Connect, open
 **Health Stats → Weight**: the weigh-in should be there at the same local time,
 with body composition. Run the workflow again: no duplicate appears.
 `wiselink status` shows recent runs.
@@ -181,16 +215,20 @@ run. Never tokens or weights.
 
 ## When tokens die: re-authenticate
 
-Tokens refresh automatically. If a refresh token expires or you change a
-password, runs fail with `wyze_auth_expired` or `garmin_auth_expired`. Fix it
-on your computer:
+Tokens refresh automatically. If the Garmin refresh token expires or you change
+your password, runs fail with `garmin_auth_expired`. Fix it on your computer:
 
 ```sh
 set -a && . ./.env && set +a
-wiselink auth garmin    # or: wiselink auth wyze
+wiselink auth garmin
 ```
 
 The next run picks up the new tokens. Nothing needs to change in GitHub.
+
+If runs fail with `relay_stale`, the phone has not checked in for
+`RELAY_STALE_HOURS`: open the relay app and look at "Last sync". A `401` there
+means the token was replaced; run `wiselink relay-token` and paste the new one.
+`relay_not_configured` means `wiselink relay-token` was never run.
 
 ## Where secrets live
 
@@ -198,13 +236,16 @@ The next run picks up the new tokens. Nothing needs to change in GitHub.
 |---|---|---|
 | Wyze and Garmin passwords, Wyze API key | nowhere | used once by `auth`, never stored |
 | Wyze and Garmin tokens | Supabase `wiselink.secret` | AES-256-GCM ciphertext only |
+| Relay token | the relay app (encrypted with an Android Keystore key, excluded from backups) | Supabase stores only its SHA-256 |
 | Encryption key | GitHub environment secret, your password manager, local `.env` | never in Supabase |
 | Database URL | GitHub environment secret, local `.env` | role limited to the `wiselink` schema |
 | Alert URLs | GitHub environment secret | |
 
-To revoke everything: change your Wyze and Garmin passwords (which kills the
-tokens), delete the Wyze API key in the developer console, and drop the
-`wiselink` schema and `wiselink_sync` role.
+To revoke everything: change your Garmin (and Wyze) password, which kills the
+tokens, delete any Wyze API key in the developer console, delete the
+`wiselink-ingest` function, uninstall the relay app, and drop the `wiselink`
+schema and the `wiselink_sync` and `wiselink_ingest` roles. To revoke only the
+phone, run `wiselink relay-token` (the old token stops working at once).
 
 Rotate the encryption key with:
 
@@ -230,6 +271,23 @@ implementation differs, the reasons are recorded:
   ([ADR-0004](docs/adr/0004-libraries.md)).
 - **Units are configurable and verified** with `wiselink inspect`
   ([ADR-0006](docs/adr/0006-wyze-units.md)).
+- **Weigh-ins come from Android Health Connect through a small relay app, not
+  the Wyze cloud API**, because Wyze's login is IP rate limited and rejects
+  emailed 2FA codes ([ADR-0008](docs/adr/0008-health-connect-relay.md)). Garmin
+  gets weight, body fat, water, bone mass and BMR, but not muscle mass,
+  visceral fat or metabolic age. The APK is debug-signed for sideloading.
+
+## Alternative: Wyze cloud source
+
+Set the environment variable `WISELINK_SOURCE=wyze` to read the Wyze cloud
+directly instead of the relay. You need a Wyze API key from the
+[Wyze developer console](https://developer-api-console.wyze.com/) and a Wyze
+account that signs in with email and password (not Google or Apple) and uses
+no 2FA or authenticator-app/SMS 2FA. Then run `wiselink auth wyze` in step 4
+and check units with `wiselink inspect`: if weights match the Wyze app in
+pounds keep `WYZE_MASS_UNIT=lb`, otherwise set `kg`. If login fails with HTTP
+429, Wyze has rate limited your IP address; wait several hours before trying
+again.
 
 ## Development
 
@@ -241,7 +299,10 @@ ruff check src tests && bandit -q -r src -c pyproject.toml
 
 Database integration tests run when `WISELINK_TEST_DATABASE_URL` (as
 `wiselink_sync`) and `WISELINK_TEST_ADMIN_URL` (as the owner) point at a
-Postgres with `sql/001_schema.sql` applied.
+Postgres with `sql/001_schema.sql` and `sql/002_relay.sql` applied. The
+ingest function is tested with Deno from `supabase/functions/wiselink-ingest`
+(`deno test --allow-env --allow-net`); the relay app with
+`cd android && ./gradlew testDebugUnitTest lintDebug`.
 
 Changes follow the spec: update [SPEC.md](SPEC.md) (and an ADR for a design
 change) first, then code and tests.

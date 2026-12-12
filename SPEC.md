@@ -1,6 +1,6 @@
 # WiseLink for Garmin: Specification
 
-Status: v1.0 (design review complete, see `docs/design-review.md`)
+Status: v2.0 (adds the Health Connect phone relay, ADR-0008)
 Source of truth for behavior. Code, tests, and acceptance checks reference the
 IDs below (for example `FR-4`, `SEC-2`). If implementation reality contradicts
 this document, update this document first, then the code, and record the change
@@ -31,7 +31,7 @@ deleted from Garmin), non-Wyze sources.
 | ID | Requirement |
 |----|-------------|
 | FR-1 | A scheduled job runs at a configurable cadence (default hourly) with no manual step per weigh-in. |
-| FR-2 | Each run fetches Wyze scale records for the configured scale user in the window `[now - LOOKBACK_HOURS, now]` (default 72 h). On the first run the window starts at `now - BACKFILL_DAYS` (default 2 days, max 365). A long look-back catches records the scale or phone uploads late. |
+| FR-2 | Each run fetches weigh-ins from the configured source (`WISELINK_SOURCE`: `relay`, the default, reads `wiselink.inbox` filled by the phone relay; `wyze` calls the Wyze cloud API) for the configured scale user in the window `[now - LOOKBACK_HOURS, now]` (default 72 h). On the first run the window starts at `now - BACKFILL_DAYS` (default 2 days, max 365). A long look-back catches records the scale or phone uploads late. |
 | FR-3 | Each record that is not already in the ledger as `synced` is mapped (section 4) and uploaded to Garmin Connect as a FIT weight-scale file. |
 | FR-4 | A record is marked `synced` in the ledger only after Garmin returns a successful upload response with no reported import failure. |
 | FR-5 | Dedupe (section 5): reruns, retries, crashes between upload and ledger write, and overlapping runs never produce a second Garmin weigh-in for one Wyze record. |
@@ -42,6 +42,9 @@ deleted from Garmin), non-Wyze sources.
 | FR-10 | Failure is loud (section 7): a run that cannot complete exits non-zero, which fails the scheduled workflow and triggers platform notification, plus any configured alert channel. |
 | FR-11 | A `wiselink status` command shows the last runs and ledger counts without printing secrets or health values. |
 | FR-12 | A `wiselink inspect` command, run locally, shows which fields the user's scale reports and their raw units so the unit configuration can be verified. It is never run in CI. |
+| FR-14 | Relay (ADR-0008): the Android app reads Health Connect body records written by the Wyze app (data origin configurable), groups them into weigh-ins, and POSTs them with a relay token to the `wiselink-ingest` Edge Function at least hourly, plus a heartbeat every run. |
+| FR-15 | The sync run fails with category `relay_stale` when the relay's last heartbeat is older than `RELAY_STALE_HOURS` (default 26). |
+| FR-16 | `wiselink relay-token` (local) creates a new relay token, stores only its SHA-256 hash, and prints the token once. |
 | FR-13 | `wiselink sync --dry-run` performs fetch, mapping, and dedupe and logs what would be uploaded (timestamps and counts only), with no writes to Garmin or the ledger. It may still persist rotated tokens (FR-9 outranks dry-run, since losing a rotated token breaks the next run). |
 
 ## 3. Non-functional requirements
@@ -57,6 +60,8 @@ deleted from Garmin), non-Wyze sources.
 | NFR-7 | Rate limits: at most one Wyze token refresh per run, at most one Garmin weigh-in range query per run, uploads spaced by at least 1 s, and a cap of `MAX_UPLOADS_PER_RUN` (default 50) so a backfill spreads over runs. |
 
 ## 4. Data contract
+
+(4.1 applies to `WISELINK_SOURCE=wyze`; 4.1b to `relay`.)
 
 ### 4.1 Source: Wyze scale record (wyze-sdk `ScaleRecord`)
 
@@ -77,6 +82,30 @@ is treated as absent for every body-composition field.
 | `body_vfr` | visceral fat rating | index 1 to 59 |
 | `bmi` | body mass index | kg/m² |
 | `family_member_id` / `user_id` | scale user | string |
+
+### 4.1b Source: relay inbox (Health Connect)
+
+The phone sends, per weigh-in (JSON):
+
+| Field | From Health Connect | Unit | Required |
+|---|---|---|---|
+| `id` | `WeightRecord.metadata.id` | string, 1 to 128 chars | yes |
+| `time` | `WeightRecord.time` | ISO 8601 instant (UTC) | yes |
+| `zone_offset_seconds` | `WeightRecord.zoneOffset` | seconds, -64800 to 64800 | no |
+| `weight_kg` | `WeightRecord.weight` | kg | yes |
+| `body_fat_pct` | `BodyFatRecord.percentage` within 2 min | percent | no |
+| `body_water_kg` | `BodyWaterMassRecord.mass` within 2 min | kg | no |
+| `bone_kg` | `BoneMassRecord.mass` within 2 min | kg | no |
+| `lean_kg` | `LeanBodyMassRecord.mass` within 2 min | kg | no (stored, not sent to Garmin) |
+| `bmr_kcal_day` | `BasalMetabolicRateRecord.basalMetabolicRate` within 2 min | kcal/day | no |
+| `origin` | `metadata.dataOrigin.packageName` | string | yes |
+
+The Edge Function rejects the whole request (HTTP 400) if it has more than
+200 weigh-ins, a body over 64 KiB, or any value outside generous physical
+bounds. The sync maps inbox rows to the 4.2 table with key `hc:<id>`, mass
+unit kg, and `percent_hydration = body_water_kg / weight_kg * 100`.
+`muscle_mass`, `visceral_fat_rating` and `metabolic_age` are not available
+on this route.
 
 ### 4.2 Destination: Garmin FIT `weight_scale` message
 
@@ -149,6 +178,7 @@ never relies on Garmin to dedupe.
 | Wyze access + refresh token, user id | `wiselink auth wyze` | `wiselink.secret` row `wyze`, AES-256-GCM | yes | access token refreshed when older than 20 h or on an expired-token error; the rotated pair is persisted immediately (FR-9) |
 | Garmin email, password, MFA code | user | not stored | no | user |
 | Garmin DI token + refresh token | `wiselink auth garmin` | `wiselink.secret` row `garmin`, AES-256-GCM | yes | garminconnect refreshes when within 15 min of expiry; WiseLink persists `client.dumps()` after login and after the run if it changed |
+| Relay token | `wiselink relay-token` | SHA-256 hash in `wiselink.relay_token`; plaintext only in the phone app, encrypted with an Android Keystore key | by the phone, on each POST | re-run `wiselink relay-token` (old token stops working immediately) |
 | `WISELINK_ENCRYPTION_KEY` | user (`wiselink keygen`) | GitHub environment secret + user's password manager | yes | `wiselink rotate-key` |
 | `DATABASE_URL` (role `wiselink_sync`) | user, in Supabase SQL | GitHub environment secret + local `.env` | yes | change role password |
 | `ALERT_WEBHOOK_URL`, `HEALTHCHECK_URL` | user | GitHub environment secret | yes | regenerate at provider |
@@ -185,6 +215,8 @@ database credential; weigh-in health data in transit.
 | `DATABASE_URL` | GitHub environment secret, local `.env` (git-ignored) | same | Read ledger (timestamps and weights), read ciphertext, tamper with ledger | least-privilege role: no access to `public`, `auth`, `storage`; cannot create objects; RLS enabled on all tables with no policies for `anon`/`authenticated` |
 | Alert webhook URL | GitHub environment secret | same | Spam to the alert channel | alerts carry no sensitive data |
 | Ledger data (weights) | Supabase | DB role, Supabase project owners | Personal health data exposure | stored minimally: instant, weight kg, status; no body composition stored |
+| Relay token | phone (Keystore-encrypted); hash in DB | the phone app; anyone with DB access sees only the hash | Insert fake weigh-ins (plausibility checks, visible in Garmin), spoof heartbeat; no read access | rotate with `wiselink relay-token`; Edge Function compares in constant time and runs as NOLOGIN role `wiselink_ingest` (insert into `inbox`, read/update `relay_token` only) |
+| Inbox (weights, body composition) | Supabase `wiselink.inbox` | `wiselink_sync`, `wiselink_ingest` (insert only), project owners | Personal health data exposure | not exposed via Data API; RLS on; rows deleted 30 days after sync |
 | Logs | GitHub Actions logs (public repo: visible to anyone) | **public** | Anything logged is public | logs carry counts, timestamps rounded to minute, statuses only; redaction filter scrubs registered secret values; third-party loggers capped at WARNING |
 
 Supply chain: dependencies pinned with hashes; no third-party GitHub Actions
@@ -205,6 +237,8 @@ All via environment variables (see `.env.example`).
 |---|---|---|
 | `DATABASE_URL` | required | Supabase session pooler URL for role `wiselink_sync`, `sslmode=require` |
 | `WISELINK_ENCRYPTION_KEY` | required | base64, 32 bytes |
+| `WISELINK_SOURCE` | `relay` | `relay` (Health Connect phone relay) or `wyze` (Wyze cloud API) |
+| `RELAY_STALE_HOURS` | `26` | 1 to 720; relay heartbeat age that fails the run |
 | `TIMEZONE` | `America/Detroit` | IANA name |
 | `LOOKBACK_HOURS` | `72` | 1 to 720 |
 | `BACKFILL_DAYS` | `2` | 0 to 365, first run only |
@@ -231,3 +265,4 @@ All via environment variables (see `.env.example`).
 
 - 2026-12-12 v1.0: initial spec from the build brief; design review decisions recorded in ADR-0001..0007.
 - 2026-12-12 v1.1: `DATABASE_URL` must log in as `wiselink_sync` (allowlist, parsed with the driver's parser; enforces ADR-0002); database connection failures report a fixed hint instead of a bare error (found during first setup).
+- 2026-12-12 v2.0: Health Connect phone relay (ADR-0008) as default source: FR-14..16, data contract 4.1b, relay token and inbox in the threat model, `WISELINK_SOURCE` and `RELAY_STALE_HOURS`. Reason: Wyze cloud login rate limits and unsupported email-code 2FA during first setup.

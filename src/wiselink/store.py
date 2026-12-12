@@ -209,6 +209,39 @@ class PostgresStore:
             (outcome, category, counts.fetched, counts.uploaded, counts.reconciled, counts.rejected, run_id),
         )
 
+    # ---- relay (ADR-0008) ----
+    def inbox_rows(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        cols = ("source_id", "measured_at", "weight_kg", "body_fat_pct", "body_water_kg", "bone_kg", "bmr_kcal_day")
+        rows = self._exec(
+            "select source_id, measured_at, weight_kg, body_fat_pct, body_water_kg, bone_kg, bmr_kcal_day "
+            "from wiselink.inbox where measured_at between %s and %s order by measured_at",
+            (start, end),
+        )
+        return [dict(zip(cols, r, strict=True)) for r in rows]
+
+    def relay_status(self) -> dict[str, Any] | None:
+        rows = self._exec("select created_at, last_seen_at, last_count from wiselink.relay_token where id")
+        if not rows:
+            return None
+        created, seen, count = rows[0]
+        return {"created_at": created, "last_seen_at": seen, "last_count": count}
+
+    def set_relay_token_hash(self, sha256_hex: str) -> None:
+        self._exec(
+            "insert into wiselink.relay_token (id, token_sha256) values (true, %s) "
+            "on conflict (id) do update set token_sha256 = excluded.token_sha256, "
+            "created_at = now(), last_seen_at = null, last_count = null",
+            (sha256_hex,),
+        )
+
+    def prune_inbox(self, before: datetime) -> int:
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute("delete from wiselink.inbox where measured_at < %s", (before,))
+                return cur.rowcount or 0
+        except self._psycopg.Error as e:
+            raise LedgerError(f"database error ({type(e).__name__})") from e
+
     def status(self) -> dict[str, Any]:
         runs = self._exec(
             "select started_at, outcome, category, fetched, uploaded, reconciled, rejected "
@@ -216,4 +249,8 @@ class PostgresStore:
         )
         counts = dict(self._exec("select status, count(*) from wiselink.ledger group by status"))
         secrets = dict(self._exec("select name, updated_at from wiselink.secret"))
-        return {"runs": runs, "ledger": counts, "secrets_updated": secrets}
+        try:
+            relay = self.relay_status()
+        except LedgerError:
+            relay = None  # 002_relay.sql not applied
+        return {"runs": runs, "ledger": counts, "secrets_updated": secrets, "relay": relay}

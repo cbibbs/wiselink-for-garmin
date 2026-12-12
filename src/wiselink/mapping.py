@@ -78,6 +78,9 @@ def _get(record: Any, name: str) -> Any:
 
 
 def record_key(record: Any) -> str | None:
+    explicit = _get(record, "key")
+    if isinstance(explicit, str) and explicit:
+        return explicit
     rid = _get(record, "id")
     if rid not in (None, "", "None"):
         return f"wyze:{rid}"
