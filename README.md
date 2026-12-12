@@ -51,7 +51,7 @@ The full specification is [SPEC.md](SPEC.md). Design decisions are in
 
 ## What you need
 
-- A Wyze smart scale set up in the Wyze app on an **Android phone** (Android 9
+- A Wyze smart scale set up in the Wyze app on an **Android phone** (Android 10
   or newer), with Health Connect sharing turned on in the Wyze app.
   To check: open Health Connect, **App permissions → Wyze** should be allowed
   to write Weight and body measurements, and **Data and access → Body
@@ -140,17 +140,21 @@ decrypted. Then load it:
 set -a && . ./.env && set +a
 ```
 
-### 4. Log in to Garmin and create the relay token (on your computer)
+### 4. Log in to Garmin and create the relay pairing code (on your computer)
 
 ```sh
+pip install --require-hashes --no-deps -r requirements-qr.lock  # optional: QR code in the terminal
 wiselink auth garmin   # email, password, and the MFA code Garmin sends, if enabled
-wiselink relay-token   # prints a new relay token once; only its hash is stored
+wiselink relay-token   # prints a new pairing code (and QR code) once; only the token's hash is stored
 ```
 
 Your Garmin password is used once to obtain tokens and is **not stored
 anywhere**. The resulting tokens are encrypted and saved in Supabase. Keep the
-relay token on screen for the next step (running `relay-token` again replaces
-it).
+pairing code on screen for the next step (running `relay-token` again replaces
+it). The pairing code is one line, `wiselink-pair v1 <ingest URL> <token>`,
+with the ingest URL worked out from `DATABASE_URL` (or pass `--url`), so
+nothing needs to be typed on the phone. It is not a link on purpose: another
+app could claim a link and receive the token.
 
 ### 5. Install the relay app on your phone
 
@@ -158,19 +162,27 @@ it).
    **Releases** (or build it: `cd android && ./gradlew assembleDebug`). The
    release notes list its SHA-256. Allow your browser to install apps when
    Android asks, and choose "Install anyway" if Play Protect asks.
-2. Open **WiseLink Relay** and enter:
-   - **Ingest URL**: `https://PROJECTREF.supabase.co/functions/v1/wiselink-ingest`
-   - **Relay token**: the token from step 4
-   - **Scale app package**: leave `com.hualai` (the Wyze app). **Find scale
-     app** lists which apps wrote weights if you need to check.
-3. Tap **Save**, then **Grant Health Connect access** and allow all items,
-   including **Access data in the background**.
-4. Tap **Sync now**. "Last sync" should say how many weigh-ins were sent.
+2. Open **WiseLink Relay**. It shows a four-step setup checklist; each step
+   turns green when it is done.
+   1. **Connect to your WiseLink server**: scan the QR code from step 4 with
+      the phone's camera and tap **Copy text** (or send yourself the pairing
+      code any way you like), then tap **Paste pairing code**. The app clears
+      the clipboard afterwards. **Enter manually** still takes the URL and
+      token separately.
+   2. **Allow Health Connect access**: allow all items, including **Access
+      data in the background**.
+   3. **Wyze is sharing weigh-ins**: shows your latest weigh-in from the Wyze
+      app. If there is none in the last 3 days, open the Wyze app >
+      your scale > Settings > **Authorize 3rd Party Apps** > Health Connect,
+      turn sharing back on, then step on the scale. (Wyze can silently stop
+      writing to Health Connect; this re-enables it.)
+   4. **Keep syncing in the background**: tap **Allow** so Android doesn't
+      pause the hourly sync to save battery.
+3. Tap **Sync now**. "Last sync" should say how many weigh-ins were sent.
    `wiselink status` on your computer shows the relay's last check-in.
 
-Android may stop background work for apps it considers unused. If check-ins
-stop, open the app once, and in Android's app settings set its battery usage to
-**Unrestricted**.
+The scale app is `com.hualai` (the Wyze app) by default; **Enter manually** >
+**Find scale app** lists which apps wrote weights if you need another.
 
 ### 6. Relay app signing key (only if you publish your own APK)
 
@@ -256,7 +268,7 @@ The next run picks up the new tokens. Nothing needs to change in GitHub.
 
 If runs fail with `relay_stale`, the phone has not checked in for
 `RELAY_STALE_HOURS`: open the relay app and look at "Last sync". A `401` there
-means the token was replaced; run `wiselink relay-token` and paste the new one.
+means the token was replaced; run `wiselink relay-token` and paste the new pairing code.
 `relay_not_configured` means `wiselink relay-token` was never run.
 
 ## Where secrets live

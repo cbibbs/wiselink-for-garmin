@@ -56,6 +56,18 @@ class HealthReader(private val client: HealthConnectClient) {
             .groupingBy { it.metadata.dataOrigin.packageName }
             .eachCount()
 
+    /** Time of the newest weight record from [origin] since [since], or null if there is none. */
+    suspend fun latestWeightTime(since: Instant, origin: String): Instant? =
+        client.readRecords(
+            ReadRecordsRequest(
+                recordType = WeightRecord::class,
+                timeRangeFilter = TimeRangeFilter.after(since),
+                dataOriginFilter = setOf(DataOrigin(origin)),
+                ascendingOrder = false,
+                pageSize = 1,
+            ),
+        ).records.firstOrNull()?.time
+
     suspend fun weighIns(since: Instant, origin: String): List<WeighIn> {
         val weights = readAll(WeightRecord::class, since, origin).map {
             Weight(

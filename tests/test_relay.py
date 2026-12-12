@@ -136,3 +136,46 @@ def test_source_config():
 
     with pytest.raises(ConfigError):
         Settings.from_env({"WISELINK_SOURCE": "fitbit"})
+
+
+def test_ingest_url_from_pooler_and_direct_urls():
+    from wiselink.cli import ingest_url_from_database_url
+
+    ref = "ghjbcovcnovpakjqamyx"
+    want = f"https://{ref}.supabase.co/functions/v1/wiselink-ingest"
+    pooler = f"postgresql://wiselink_sync.{ref}:pw@aws-0-us-east-2.pooler.supabase.com:5432/postgres"
+    direct = f"postgresql://wiselink_sync:pw@db.{ref}.supabase.co:5432/postgres"
+    assert ingest_url_from_database_url(pooler) == want
+    assert ingest_url_from_database_url(direct) == want
+    assert ingest_url_from_database_url("postgresql://wiselink_sync:pw@localhost/db") is None
+    assert ingest_url_from_database_url(None) is None
+
+
+def test_pairing_code_shape():
+    from wiselink.cli import pairing_code, valid_ingest_url
+
+    url = "https://ghjbcovcnovpakjqamyx.supabase.co/functions/v1/wiselink-ingest"
+    token, _ = new_relay_token()
+    assert pairing_code(url, token).split(" ") == ["wiselink-pair", "v1", url, token]
+    assert valid_ingest_url(url)
+    assert not valid_ingest_url(url + "/")
+    assert not valid_ingest_url(url + "\n")
+    assert not valid_ingest_url("https://-bad.supabase.co/functions/v1/wiselink-ingest")
+
+
+def test_bad_url_override_keeps_old_token(monkeypatch):
+    import argparse
+
+    import pytest
+
+    from wiselink import cli
+    from wiselink.errors import ConfigError
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    opened = []
+    monkeypatch.setattr(cli, "_open", lambda s: opened.append(s))
+    args = argparse.Namespace(url="https://ghjbcovcnovpakjqamyx.supabase.co/functions/v1/wiselink-ingest/")
+    with pytest.raises(ConfigError):
+        cli.cmd_relay_token(cli.Settings.from_env({}), args)
+    assert opened == []

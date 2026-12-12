@@ -20,12 +20,10 @@ class RelaySettings(context: Context) {
         const val DEFAULT_ORIGIN = "com.hualai" // the Wyze app
         private const val PREFS = "relay"
         private const val KEY_ALIAS = "wiselink_relay_token"
-        private val URL_RE = Regex("^https://[a-z0-9-]+\\.supabase\\.co/functions/v1/[a-z0-9-]+$")
-        private val TOKEN_RE = Regex("^[A-Za-z0-9_-]{32,128}$")
 
-        fun validUrl(url: String) = URL_RE.matches(url)
+        fun validUrl(url: String) = Pairing.validUrl(url)
 
-        fun validToken(token: String) = TOKEN_RE.matches(token)
+        fun validToken(token: String) = Pairing.validToken(token)
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
