@@ -1,8 +1,0 @@
-{
-  "imports": {
-    "postgres": "npm:postgres@3.4.11",
-    "@std/assert": "jsr:@std/assert@1.0.14"
-  },
-  "lock": true,
-  "fmt": { "lineWidth": 110 }
-}
