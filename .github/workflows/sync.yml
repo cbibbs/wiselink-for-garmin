@@ -52,6 +52,8 @@ jobs:
           LOOKBACK_HOURS: ${{ vars.LOOKBACK_HOURS }}
           BACKFILL_DAYS: ${{ vars.BACKFILL_DAYS }}
           MAX_UPLOADS_PER_RUN: ${{ vars.MAX_UPLOADS_PER_RUN }}
+          WISELINK_SOURCE: ${{ vars.WISELINK_SOURCE }}
+          RELAY_STALE_HOURS: ${{ vars.RELAY_STALE_HOURS }}
           WYZE_MASS_UNIT: ${{ vars.WYZE_MASS_UNIT }}
           WYZE_SCALE_MODEL: ${{ vars.WYZE_SCALE_MODEL }}
           WYZE_FAMILY_MEMBER_ID: ${{ vars.WYZE_FAMILY_MEMBER_ID }}

@@ -1,0 +1,4 @@
+# Only the settings WiseLink needs. The relay authenticates with its own
+# bearer token (ADR-0008), so Supabase JWT verification is off for this function.
+[functions.wiselink-ingest]
+verify_jwt = false

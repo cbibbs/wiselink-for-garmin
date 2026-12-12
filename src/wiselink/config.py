@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .errors import ConfigError
 
 MASS_UNITS = ("lb", "kg")
+SOURCES = ("relay", "wyze")
 SYNC_ROLE = "wiselink_sync"
 
 
@@ -32,6 +33,8 @@ def _opt(env: dict[str, str], name: str) -> str | None:
 
 @dataclass(frozen=True)
 class Settings:
+    source: str
+    relay_stale_hours: int
     database_url: str | None
     encryption_key: str | None
     timezone: ZoneInfo
@@ -67,7 +70,12 @@ class Settings:
         run_url = None
         if env.get("GITHUB_SERVER_URL") and env.get("GITHUB_REPOSITORY") and env.get("GITHUB_RUN_ID"):
             run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+        source = (env.get("WISELINK_SOURCE", "").strip() or "relay").lower()
+        if source not in SOURCES:
+            raise ConfigError("WISELINK_SOURCE must be 'relay' or 'wyze'")
         return cls(
+            source=source,
+            relay_stale_hours=_int(env, "RELAY_STALE_HOURS", 26, 1, 720),
             database_url=_opt(env, "DATABASE_URL"),
             encryption_key=_opt(env, "WISELINK_ENCRYPTION_KEY"),
             timezone=tz,

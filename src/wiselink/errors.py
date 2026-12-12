@@ -47,3 +47,11 @@ class GarminQueryError(WiseLinkError):
 
 class LedgerError(WiseLinkError):
     category = "ledger_error"
+
+
+class RelayStaleError(WiseLinkError):
+    category = "relay_stale"
+
+
+class RelayNotConfiguredError(WiseLinkError):
+    category = "relay_not_configured"
