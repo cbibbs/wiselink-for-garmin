@@ -95,6 +95,8 @@ jobs:
           KEYSTORE_B64: ${{ secrets.RELAY_KEYSTORE_B64 }}
           RELAY_KEYSTORE_PASSWORD: ${{ secrets.RELAY_KEYSTORE_PASSWORD }}
         run: |
+          # Never sign anything built without dependency checksum verification.
+          test -f gradle/verification-metadata.xml || { echo "::error::verification-metadata.xml missing"; exit 1; }
           if [ -z "${KEYSTORE_B64}" ] || [ -z "${RELAY_KEYSTORE_PASSWORD}" ]; then
             echo "::error::Set repository secrets RELAY_KEYSTORE_B64 and RELAY_KEYSTORE_PASSWORD (README: Relay app signing key)."
             exit 1
