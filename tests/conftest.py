@@ -18,6 +18,7 @@ class MemoryStore:
         self.secrets: dict[str, SecretRow] = {}
         self.ledger: dict[str, dict[str, Any]] = {}
         self.runs: list[dict[str, Any]] = []
+        self.clock = NOW  # what run_start records as started_at
         self.lease_holder: str | None = None
         self.fail_on: set[str] = set()
 
@@ -80,11 +81,12 @@ class MemoryStore:
     def ledger_bump_attempts(self, key):
         self.ledger[key]["attempts"] += 1
 
-    def has_successful_run(self) -> bool:
-        return any(r["outcome"] == "ok" for r in self.runs)
+    def last_complete_run_started_at(self):
+        done = [r["started_at"] for r in self.runs if r["outcome"] == "ok" and r.get("category") != "capped"]
+        return max(done) if done else None
 
     def run_start(self) -> int:
-        self.runs.append({"outcome": None})
+        self.runs.append({"outcome": None, "started_at": self.clock})
         return len(self.runs) - 1
 
     def run_finish(self, run_id, outcome, category, counts: RunCounts) -> None:

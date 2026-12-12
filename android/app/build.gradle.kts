@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.wiselink.relay"
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
     }
 
     // Published APKs must always be signed with the same key, or Android refuses

@@ -6,6 +6,7 @@ import {
   constantTimeEqual,
   MAX_BODY_BYTES,
   parsePayload,
+  readLimited,
   sha256Hex,
   ValidationError,
 } from "./validate.ts";
@@ -28,8 +29,8 @@ export async function handle(req: Request): Promise<Response> {
 
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
-  const text = await req.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) return reply(413, { error: "too_large" });
+  const text = await readLimited(req, MAX_BODY_BYTES);
+  if (text === null) return reply(413, { error: "too_large" });
 
   let items;
   try {
@@ -49,7 +50,9 @@ export async function handle(req: Request): Promise<Response> {
     const inserted = await sql.begin(async (tx) => {
       // Least privilege for everything below (wiselink_ingest: insert inbox, touch token row).
       await tx`set local role wiselink_ingest`;
-      const rows = await tx`select token_sha256 from wiselink.relay_token where id`;
+      // FOR UPDATE: a concurrent `wiselink relay-token` rotation waits for this
+      // transaction, or this one sees the new hash and is refused (Devin audit 1).
+      const rows = await tx`select token_sha256 from wiselink.relay_token where id for update`;
       if (rows.length !== 1 || !constantTimeEqual(rows[0].token_sha256, presented)) {
         return null;
       }
@@ -63,7 +66,9 @@ export async function handle(req: Request): Promise<Response> {
           on conflict (source_id) do nothing`;
         count += r.count;
       }
-      await tx`update wiselink.relay_token set last_seen_at = now(), last_count = ${items.length} where id`;
+      await tx`
+        update wiselink.relay_token set last_seen_at = now(), last_count = ${items.length}
+        where id and token_sha256 = ${presented}`;
       return count;
     });
     if (inserted === null) return reply(401, { error: "unauthorized" });

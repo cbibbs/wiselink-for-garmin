@@ -31,7 +31,7 @@ deleted from Garmin), non-Wyze sources.
 | ID | Requirement |
 |----|-------------|
 | FR-1 | A scheduled job runs at a configurable cadence (default hourly) with no manual step per weigh-in. |
-| FR-2 | Each run fetches weigh-ins from the configured source (`WISELINK_SOURCE`: `relay`, the default, reads `wiselink.inbox` filled by the phone relay; `wyze` calls the Wyze cloud API) for the configured scale user in the window `[now - LOOKBACK_HOURS, now]` (default 72 h). On the first run the window starts at `now - BACKFILL_DAYS` (default 2 days, max 365). A long look-back catches records the scale or phone uploads late. |
+| FR-2 | Each run fetches weigh-ins from the configured source (`WISELINK_SOURCE`: `relay`, the default, reads `wiselink.inbox` filled by the phone relay; `wyze` calls the Wyze cloud API) for the configured scale user in the window `[now - LOOKBACK_HOURS, now]` (default 72 h). On the first run the window starts at `now - BACKFILL_DAYS` (default 2 days, max 365). After failed or upload-capped runs the window reaches back to the start of the last complete run minus the look-back (at most 30 days), so nothing is skipped. A long look-back catches records the scale or phone uploads late. |
 | FR-3 | Each record that is not already in the ledger as `synced` is mapped (section 4) and uploaded to Garmin Connect as a FIT weight-scale file. |
 | FR-4 | A record is marked `synced` in the ledger only after Garmin returns a successful upload response with no reported import failure. |
 | FR-5 | Dedupe (section 5): reruns, retries, crashes between upload and ledger write, and overlapping runs never produce a second Garmin weigh-in for one Wyze record. |
@@ -72,7 +72,7 @@ is treated as absent for every body-composition field.
 |---|---|---|
 | `id` (`data_id`) | Wyze record id | string |
 | `measure_ts` | measurement instant | Unix epoch milliseconds, UTC |
-| `weight` | body weight | `WYZE_MASS_UNIT` (default `lb`, see ADR-0006) |
+| `weight` | body weight | `WYZE_MASS_UNIT` (default `kg`, the API's raw unit, see ADR-0006) |
 | `body_fat` | body fat | percent |
 | `body_water` | body water | percent |
 | `muscle` | muscle mass | `WYZE_MASS_UNIT` |
@@ -243,7 +243,7 @@ All via environment variables (see `.env.example`).
 | `LOOKBACK_HOURS` | `72` | 1 to 720 |
 | `BACKFILL_DAYS` | `2` | 0 to 365, first run only |
 | `MAX_UPLOADS_PER_RUN` | `50` | 1 to 500 |
-| `WYZE_MASS_UNIT` | `lb` | `lb` or `kg` |
+| `WYZE_MASS_UNIT` | `kg` | `kg` or `lb` (raw Wyze API unit) |
 | `WYZE_SCALE_MODEL` | auto | product model, for example `WL_SC2`; auto picks the account's only scale |
 | `WYZE_FAMILY_MEMBER_ID` | account user | for shared scales |
 | `ALERT_WEBHOOK_URL` | unset | POST `{"text": ...}` (works with ntfy, Slack, Discord-compatible endpoints) |

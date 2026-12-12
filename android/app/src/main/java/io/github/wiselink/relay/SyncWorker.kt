@@ -54,8 +54,16 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
         return try {
             val reader = HealthReader(HealthConnectClient.getOrCreate(applicationContext))
-            if (!reader.granted().containsAll(HealthReader.DATA_PERMISSIONS)) {
+            val granted = reader.granted()
+            if (!granted.containsAll(HealthReader.DATA_PERMISSIONS)) {
                 settings.lastResult = "$now: Health Connect permissions missing"
+                return Result.failure()
+            }
+            // Without background access Health Connect hides other apps' records from
+            // this worker, so an upload would be an empty "healthy" heartbeat. Send
+            // nothing instead; the server then raises relay_stale (Devin audit 1).
+            if (HealthReader.BACKGROUND_PERMISSION !in granted) {
+                settings.lastResult = "$now: background access not granted, nothing sent"
                 return Result.failure()
             }
             val since = Instant.now().minus(LOOKBACK_DAYS, ChronoUnit.DAYS)

@@ -57,7 +57,7 @@ class Settings:
             tz = ZoneInfo(tz_name)
         except (ZoneInfoNotFoundError, ValueError) as e:
             raise ConfigError("TIMEZONE must be an IANA timezone name") from e
-        unit = (env.get("WYZE_MASS_UNIT", "").strip() or "lb").lower()
+        unit = (env.get("WYZE_MASS_UNIT", "").strip() or "kg").lower()
         if unit not in MASS_UNITS:
             raise ConfigError("WYZE_MASS_UNIT must be 'lb' or 'kg'")
         level = (env.get("LOG_LEVEL", "").strip() or "INFO").upper()

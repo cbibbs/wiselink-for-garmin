@@ -304,8 +304,8 @@ directly instead of the relay. You need a Wyze API key from the
 [Wyze developer console](https://developer-api-console.wyze.com/) and a Wyze
 account that signs in with email and password (not Google or Apple) and uses
 no 2FA or authenticator-app/SMS 2FA. Then run `wiselink auth wyze` in step 4
-and check units with `wiselink inspect`: if weights match the Wyze app in
-pounds keep `WYZE_MASS_UNIT=lb`, otherwise set `kg`. If login fails with HTTP
+and check units with `wiselink inspect`: it shows the raw values, which should
+be kilograms (the default `WYZE_MASS_UNIT=kg`). If login fails with HTTP
 429, Wyze has rate limited your IP address; wait several hours before trying
 again.
 

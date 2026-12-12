@@ -14,7 +14,7 @@ from wiselink.store import RunCounts
 def test_defaults():
     s = Settings.from_env({})
     assert s.timezone.key == "America/Detroit"
-    assert (s.lookback_hours, s.backfill_days, s.max_uploads_per_run, s.wyze_mass_unit) == (72, 2, 50, "lb")
+    assert (s.lookback_hours, s.backfill_days, s.max_uploads_per_run, s.wyze_mass_unit) == (72, 2, 50, "kg")
 
 
 @pytest.mark.parametrize(
