@@ -48,7 +48,7 @@ jobs:
           WISELINK_ENCRYPTION_KEY: ${{ secrets.WISELINK_ENCRYPTION_KEY }}
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
-          DATABASE_SSL_ROOT_CERT: ${{ vars.DATABASE_SSL_ROOT_CERT }}
+          DATABASE_SSL_ROOT_CERT: ${{ vars.DATABASE_SSL_ROOT_CERT || secrets.DATABASE_SSL_ROOT_CERT }}
           TIMEZONE: ${{ vars.TIMEZONE }}
           LOOKBACK_HOURS: ${{ vars.LOOKBACK_HOURS }}
           BACKFILL_DAYS: ${{ vars.BACKFILL_DAYS }}
