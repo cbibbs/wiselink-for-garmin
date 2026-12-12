@@ -100,7 +100,9 @@ def wyze_login_reason(exc: Exception) -> str:
                 break
     text = " ".join(parts) or type(exc).__name__
     low = text.lower()
-    if "password" in low or "1000" in low:
+    if status == 429 or "too many" in low or "locked" in low:
+        text += ". Wyze is rate-limiting logins: wait at least 30 minutes before trying again (retries extend it)."
+    elif "usernameorpassworderror" in low or "user name or password" in low or "password" in low:
         text += (
             ". Check the Wyze password. Accounts created with Google or Apple sign-in need a password "
             "set first (Forgot password in the Wyze app)."
@@ -108,6 +110,13 @@ def wyze_login_reason(exc: Exception) -> str:
     elif "key" in low or "api" in low:
         text += ". Check the API key ID and key at https://developer-api-console.wyze.com/."
     return text
+
+
+def wyze_login_category(exc: Exception) -> str:
+    data = getattr(exc, "response", None)
+    if getattr(data, "status_code", None) == 429 or "too many" in wyze_login_reason(exc).lower().split(".")[0]:
+        return "wyze_rate_limited"
+    return "wyze_login_failed"
 
 
 def cmd_auth_wyze(settings: Settings, args: argparse.Namespace) -> int:
@@ -128,8 +137,10 @@ def cmd_auth_wyze(settings: Settings, args: argparse.Namespace) -> int:
             key_id=_prompt("Wyze API key ID", secret=True),
             api_key=_prompt("Wyze API key", secret=True),
         )  # wyze-sdk asks for a 2FA code itself if the account needs one
+    except ConfigError:
+        raise
     except Exception as e:
-        raise WyzeAuthError("Wyze login failed: " + wyze_login_reason(e)) from e
+        raise WyzeAuthError("Wyze login failed: " + wyze_login_reason(e), category=wyze_login_category(e)) from e
     scales = client.scales.list()
     model = settings.wyze_scale_model
     if not model:

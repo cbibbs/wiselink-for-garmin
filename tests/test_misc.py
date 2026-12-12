@@ -138,3 +138,41 @@ def test_wyze_login_reason_from_http_error():
     reason = wyze_login_reason(requests.HTTPError("400", response=resp))
     assert "HTTP 400" in reason and "1000" in reason and "UserNameOrPasswordError" in reason
     assert "Google" in reason and "zzz" not in reason
+
+
+def _http_error(status, body):
+    import requests
+
+    resp = requests.Response()
+    resp.status_code = status
+    resp._content = body
+    return requests.HTTPError(str(status), response=resp)
+
+
+def test_wyze_rate_limit_is_not_password_advice():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    e = _http_error(429, b"{}")
+    assert "wait at least 30 minutes" in wyze_login_reason(e)
+    assert wyze_login_category(e) == "wyze_rate_limited"
+
+
+def test_wyze_too_many_attempts_code_1000():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    class E(Exception):
+        response = {"code": 1000, "msg": "Too many failed attempts"}
+
+    reason = wyze_login_reason(E())
+    assert "wait" in reason and "Google" not in reason
+    assert wyze_login_category(E()) == "wyze_rate_limited"
+
+
+def test_blank_prompt_keeps_field_error(monkeypatch):
+    from wiselink import cli
+
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    monkeypatch.setattr(cli, "_open", lambda s: (type("S", (), {"close": lambda self: None})(), None))
+    monkeypatch.setattr(cli, "_in_ci", lambda: False)
+    with pytest.raises(ConfigError, match="Wyze email is required"):
+        cli.cmd_auth_wyze(Settings.from_env({}), None)
