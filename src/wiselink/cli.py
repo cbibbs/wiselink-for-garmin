@@ -6,8 +6,10 @@ import argparse
 import getpass
 import logging
 import os
+import re
 import sys
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
 from . import __version__, crypto
 from . import log as wlog
@@ -237,21 +239,77 @@ def cmd_inspect(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+INGEST_FUNCTION = "wiselink-ingest"
+_REF_RE = re.compile(r"^[a-z0-9]{20}$")
+
+
+def ingest_url_from_database_url(database_url: str | None) -> str | None:
+    """The relay's ingest URL, from the Supabase project ref in DATABASE_URL
+    (pooler user ``wiselink_sync.<ref>`` or direct host ``db.<ref>.supabase.co``)."""
+    if not database_url:
+        return None
+    from psycopg.conninfo import conninfo_to_dict
+
+    try:
+        info = conninfo_to_dict(database_url)
+    except Exception:
+        return None
+    user = str(info.get("user") or "")
+    host = str(info.get("host") or "")
+    ref = user.split(".", 1)[1] if "." in user else ""
+    if not _REF_RE.match(ref):
+        m = re.match(r"^db\.([a-z0-9]{20})\.supabase\.co$", host)
+        ref = m.group(1) if m else ""
+    if not _REF_RE.match(ref):
+        return None
+    return f"https://{ref}.supabase.co/functions/v1/{INGEST_FUNCTION}"
+
+
+def pairing_link(ingest_url: str, token: str) -> str:
+    """One string the relay app accepts by QR code, link or paste."""
+    return "wiselink-relay://pair?" + urlencode({"u": ingest_url, "t": token})
+
+
+def _print_qr(text: str) -> bool:
+    try:
+        import segno  # optional: pip install segno
+    except ImportError:
+        return False
+    segno.make(text, error="m").terminal(compact=True)
+    return True
+
+
 def cmd_relay_token(settings: Settings, args: argparse.Namespace) -> int:
     from .relay_source import new_relay_token
 
     if _in_ci():
         raise ConfigError("relay-token prints a secret; run it on your own computer")
+    ingest_url = args.url or ingest_url_from_database_url(settings.database_url)
     store, _ = _open(settings)
     token, digest = new_relay_token()
     store.set_relay_token_hash(digest)
     store.close()
-    print("New relay token (shown once; any previous token stops working now):")
+    print("New relay token (any previous token stops working now). Keep it private.")
     print()
-    print(f"  {token}")
+    if not ingest_url:
+        print(f"  Token: {token}")
+        print()
+        print("Couldn't work out the ingest URL from DATABASE_URL. In the WiseLink Relay app, tap")
+        print("Enter manually and use https://<your-project-ref>.supabase.co/functions/v1/wiselink-ingest")
+        print("(or rerun with --url to get a pairing code).")
+        return 0
+    link = pairing_link(ingest_url, token)
+    print("In the WiseLink Relay app, step 1 (Connect), either:")
+    print("  - scan this QR code with your phone's camera and tap Copy, then Paste pairing code, or")
+    print("  - send yourself the pairing code below and tap Paste pairing code.")
     print()
-    print("Enter it in the WiseLink Relay app on your phone, together with the ingest URL:")
-    print("  https://<your-project-ref>.supabase.co/functions/v1/wiselink-ingest")
+    if not _print_qr(link):
+        print("  (For a scannable QR code: pip install segno, then run this command again.)")
+        print()
+    print(f"  {link}")
+    print()
+    print(f"Manual entry: URL {ingest_url}")
+    print(f"              token {token}")
     return 0
 
 
@@ -315,7 +373,9 @@ def build_parser() -> argparse.ArgumentParser:
     i.set_defaults(func=cmd_inspect)
     sub.add_parser("status", help="recent runs and ledger counts").set_defaults(func=cmd_status)
     sub.add_parser("keygen", help="print a new encryption key").set_defaults(func=cmd_keygen)
-    sub.add_parser("relay-token", help="create the phone relay token (run locally)").set_defaults(func=cmd_relay_token)
+    p_rt = sub.add_parser("relay-token", help="create the phone relay token and pairing code (run locally)")
+    p_rt.add_argument("--url", help="ingest function URL (default: derived from DATABASE_URL)")
+    p_rt.set_defaults(func=cmd_relay_token)
     sub.add_parser("rotate-key", help="re-encrypt secrets with WISELINK_NEW_ENCRYPTION_KEY").set_defaults(
         func=cmd_rotate_key
     )

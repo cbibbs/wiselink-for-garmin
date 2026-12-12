@@ -136,3 +136,28 @@ def test_source_config():
 
     with pytest.raises(ConfigError):
         Settings.from_env({"WISELINK_SOURCE": "fitbit"})
+
+
+def test_ingest_url_from_pooler_and_direct_urls():
+    from wiselink.cli import ingest_url_from_database_url
+
+    ref = "ghjbcovcnovpakjqamyx"
+    want = f"https://{ref}.supabase.co/functions/v1/wiselink-ingest"
+    pooler = f"postgresql://wiselink_sync.{ref}:pw@aws-0-us-east-2.pooler.supabase.com:5432/postgres"
+    direct = f"postgresql://wiselink_sync:pw@db.{ref}.supabase.co:5432/postgres"
+    assert ingest_url_from_database_url(pooler) == want
+    assert ingest_url_from_database_url(direct) == want
+    assert ingest_url_from_database_url("postgresql://wiselink_sync:pw@localhost/db") is None
+    assert ingest_url_from_database_url(None) is None
+
+
+def test_pairing_link_round_trips():
+    from urllib.parse import parse_qs, urlsplit
+
+    from wiselink.cli import pairing_link
+
+    url = "https://ghjbcovcnovpakjqamyx.supabase.co/functions/v1/wiselink-ingest"
+    token, _ = new_relay_token()
+    parts = urlsplit(pairing_link(url, token))
+    assert (parts.scheme, parts.netloc) == ("wiselink-relay", "pair")
+    assert parse_qs(parts.query) == {"u": [url], "t": [token]}

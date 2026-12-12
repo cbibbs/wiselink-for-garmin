@@ -22,7 +22,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     companion object {
         const val LOOKBACK_DAYS = 7L
         private const val PERIODIC = "wiselink-relay-hourly"
-        private const val NOW = "wiselink-relay-now"
+        const val NOW = "wiselink-relay-now"
         private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
         fun schedule(ctx: Context) {
