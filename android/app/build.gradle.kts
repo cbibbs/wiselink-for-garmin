@@ -16,9 +16,26 @@ android {
         versionName = "0.1.1"
     }
 
+    // Published APKs must always be signed with the same key, or Android refuses
+    // to update the installed app. CI provides it from repository secrets; local
+    // and PR builds produce an unsigned release APK.
+    val keystore = System.getenv("RELAY_KEYSTORE_FILE")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storeType = "pkcs12"
+                storePassword = System.getenv("RELAY_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RELAY_KEY_ALIAS") ?: "relay"
+                keyPassword = System.getenv("RELAY_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

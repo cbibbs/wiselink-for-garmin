@@ -150,7 +150,7 @@ it).
 1. Download the latest `wiselink-relay-*.apk` from this repository's
    **Releases** (or build it: `cd android && ./gradlew assembleDebug`). The
    release notes list its SHA-256. Allow your browser to install apps when
-   Android asks.
+   Android asks, and choose "Install anyway" if Play Protect asks.
 2. Open **WiseLink Relay** and enter:
    - **Ingest URL**: `https://PROJECTREF.supabase.co/functions/v1/wiselink-ingest`
    - **Relay token**: the token from step 4
@@ -165,7 +165,27 @@ Android may stop background work for apps it considers unused. If check-ins
 stop, open the app once, and in Android's app settings set its battery usage to
 **Unrestricted**.
 
-### 6. GitHub configuration
+### 6. Relay app signing key (only if you publish your own APK)
+
+Android only installs an update over the relay app if both are signed with the
+same key, so the release workflow signs with a key you keep in GitHub secrets.
+Create it once on your computer (macOS and Linux have `openssl`):
+
+```sh
+openssl req -x509 -newkey rsa:3072 -nodes -days 10000 -subj "/CN=WiseLink Relay" \
+  -keyout relay-key.pem -out relay-cert.pem
+openssl pkcs12 -export -name relay -inkey relay-key.pem -in relay-cert.pem -out relay.p12
+base64 < relay.p12 | tr -d '\n' > relay.p12.b64
+```
+
+`pkcs12 -export` asks for a password: generate a long random one. In
+**Settings → Secrets and variables → Actions**, add repository secrets
+`RELAY_KEYSTORE_B64` (the contents of `relay.p12.b64`) and
+`RELAY_KEYSTORE_PASSWORD`. Save `relay.p12` and the password in your password
+manager, then delete the four files. Publish with **Actions → android → Run
+workflow** on `main` with **publish** ticked.
+
+### 7. GitHub configuration
 
 In your repository go to **Settings → Environments → New environment**, name
 it `production`, and under **Deployment branches** allow only your default
@@ -185,13 +205,13 @@ Optional **environment variables** (same page): `TIMEZONE` (default
 `WYZE_FAMILY_MEMBER_ID`. See
 [SPEC section 9](SPEC.md#9-configuration).
 
-### 7. Turn it on
+### 8. Turn it on
 
 Go to **Actions**, enable workflows if asked, open **sync**, and click **Run
 workflow**. Afterwards it runs every hour on its own. The first run also
 backfills the last `BACKFILL_DAYS` (default 2) days.
 
-### 8. Verify
+### 9. Verify
 
 Step on the scale and wait for it to appear in the Wyze app. Then tap **Sync
 now** in the relay app and run the **sync** workflow by hand (or wait for the
@@ -275,7 +295,7 @@ implementation differs, the reasons are recorded:
   the Wyze cloud API**, because Wyze's login is IP rate limited and rejects
   emailed 2FA codes ([ADR-0008](docs/adr/0008-health-connect-relay.md)). Garmin
   gets weight, body fat, water, bone mass and BMR, but not muscle mass,
-  visceral fat or metabolic age. The APK is debug-signed for sideloading.
+  visceral fat or metabolic age. The APK is sideloaded from GitHub Releases, signed with a key kept in your repository secrets.
 
 ## Alternative: Wyze cloud source
 
