@@ -109,6 +109,13 @@ pip install --no-deps -e .
    ```
 4. Do **not** add the `wiselink` schema to the Data API's exposed schemas, and
    do not use the `service_role` key with WiseLink.
+4a. Verify the server's certificate: in Supabase open **Project Settings →
+   Database → SSL Configuration** and download the certificate. Its text
+   (`-----BEGIN CERTIFICATE-----` ...) goes into `DATABASE_SSL_ROOT_CERT`: a
+   `production` environment **variable** in GitHub (it is public, not a
+   secret) and, for local commands, your `.env` (on one line with `\n` for
+   line breaks, or exported from the file). With it WiseLink connects with
+   `sslmode=verify-full`; without it, it logs a warning.
 5. Deploy the ingest function with the
    [Supabase CLI](https://supabase.com/docs/guides/cli):
    ```sh
@@ -179,9 +186,11 @@ base64 < relay.p12 | tr -d '\n' > relay.p12.b64
 ```
 
 `pkcs12 -export` asks for a password: generate a long random one. In
-**Settings → Secrets and variables → Actions**, add repository secrets
-`RELAY_KEYSTORE_B64` (the contents of `relay.p12.b64`) and
-`RELAY_KEYSTORE_PASSWORD`. Save `relay.p12` and the password in your password
+**Settings → Environments → New environment**, create `release`, set
+**Deployment branches** to your default branch only, and add environment
+secrets `RELAY_KEYSTORE_B64` (the contents of `relay.p12.b64`) and
+`RELAY_KEYSTORE_PASSWORD`. Keeping them in a branch-restricted environment
+means a workflow on any other branch cannot read the signing key. Save `relay.p12` and the password in your password
 manager, then delete the four files. Publish with **Actions → android → Run
 workflow** on `main` with **publish** ticked.
 

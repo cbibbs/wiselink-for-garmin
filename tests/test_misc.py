@@ -197,3 +197,16 @@ def test_legacy_lb_setting_is_refused():
 
     with pytest.raises(ConfigError, match="no longer supported"):
         Settings.from_env({"WYZE_MASS_UNIT": "lb"})
+
+
+def test_database_root_cert_setting():
+    import pytest
+
+    from wiselink.errors import ConfigError
+
+    assert Settings.from_env({}).database_ssl_root_cert is None
+    pem = "-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----"
+    got = Settings.from_env({"DATABASE_SSL_ROOT_CERT": pem}).database_ssl_root_cert
+    assert got.startswith("-----BEGIN CERTIFICATE-----\nMIIB\n") and got.endswith("\n")
+    with pytest.raises(ConfigError):
+        Settings.from_env({"DATABASE_SSL_ROOT_CERT": "not a cert"})

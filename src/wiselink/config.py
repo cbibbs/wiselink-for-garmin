@@ -36,6 +36,7 @@ class Settings:
     source: str
     relay_stale_hours: int
     database_url: str | None
+    database_ssl_root_cert: str | None
     encryption_key: str | None
     timezone: ZoneInfo
     lookback_hours: int
@@ -81,6 +82,7 @@ class Settings:
             source=source,
             relay_stale_hours=_int(env, "RELAY_STALE_HOURS", 26, 1, 720),
             database_url=_opt(env, "DATABASE_URL"),
+            database_ssl_root_cert=_root_cert(env),
             encryption_key=_opt(env, "WISELINK_ENCRYPTION_KEY"),
             timezone=tz,
             lookback_hours=_int(env, "LOOKBACK_HOURS", 72, 1, 720),
@@ -126,3 +128,14 @@ class Settings:
         if missing:
             raise ConfigError("missing required settings: " + ", ".join(missing))
         self.check_database_user()
+
+
+def _root_cert(env: dict[str, str]) -> str | None:
+    """PEM text of the database server's CA (Supabase: Database settings, SSL
+    configuration). When set, connections use sslmode=verify-full (audit A1-4)."""
+    pem = (env.get("DATABASE_SSL_ROOT_CERT") or "").strip().replace("\\n", "\n")
+    if not pem:
+        return None
+    if not pem.startswith("-----BEGIN CERTIFICATE-----") or "-----END CERTIFICATE-----" not in pem:
+        raise ConfigError("DATABASE_SSL_ROOT_CERT must be a PEM certificate (-----BEGIN CERTIFICATE----- ...)")
+    return pem + "\n"

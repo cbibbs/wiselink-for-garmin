@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
 from . import crypto
 from .errors import LedgerError, SecretStoreError
+
+log = logging.getLogger(__name__)
 
 LEASE_SECONDS = 15 * 60
 
@@ -111,13 +114,30 @@ class PostgresStore:
     transaction (autocommit) so a crash never loses an earlier write, which
     matters for rotated tokens (FR-9)."""
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, ssl_root_cert: str | None = None) -> None:
         import psycopg  # imported lazily so tests do not need a database
 
+        tls: dict[str, str] = {}
+        if ssl_root_cert:
+            # Verify the server certificate and host name against the given CA (audit A1-4).
+            import os
+            import tempfile
+
+            fd, path = tempfile.mkstemp(prefix="wiselink-ca-", suffix=".pem")
+            with os.fdopen(fd, "w") as f:
+                f.write(ssl_root_cert)
+            tls = {"sslmode": "verify-full", "sslrootcert": path}
+        else:
+            log.warning("database server certificate not verified; set DATABASE_SSL_ROOT_CERT (README step 2)")
         try:
-            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15)
+            self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15, **tls)
         except psycopg.Error as e:
             raise LedgerError("could not connect to the database: " + connect_hint(e)) from e
+        finally:
+            if tls:
+                import os
+
+                os.unlink(tls["sslrootcert"])  # only needed during the TLS handshake
         self._psycopg = psycopg
 
     def close(self) -> None:
