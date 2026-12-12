@@ -86,7 +86,9 @@ def test_alert_message_has_no_sensitive_fields():
     assert "kg" not in text and "@" not in text
 
 
-@pytest.mark.parametrize("user", ["postgres.abcdef", "postgres", "service_role"])
+@pytest.mark.parametrize(
+    "user", ["postgres.abcdef", "postgres", "service_role", "supabase_storage_admin", "dashboard_user", "wiselink"]
+)
 def test_refuses_privileged_database_user(user):
     s = Settings.from_env(
         {"DATABASE_URL": f"postgresql://{user}:pw@host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"}
@@ -108,3 +110,18 @@ def test_connect_hint_never_echoes_driver_text():
     hint = connect_hint(e)
     assert "password rejected" in hint and "secretref" not in hint and "10.1.2.3" not in hint
     assert connect_hint(Exception("weird")) == "Exception; check DATABASE_URL"
+
+
+def test_bracket_in_password_is_accepted():
+    Settings.from_env(
+        {
+            "DATABASE_URL": "postgresql://wiselink_sync.abcdef:ex[42-secret@host:5432/postgres?sslmode=require",
+            "WISELINK_ENCRYPTION_KEY": "x",
+        }
+    ).require_runtime()
+
+
+def test_missing_user_refused():
+    s = Settings.from_env({"DATABASE_URL": "postgresql://host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"})
+    with pytest.raises(ConfigError):
+        s.require_runtime()
