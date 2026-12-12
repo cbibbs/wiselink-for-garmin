@@ -230,3 +230,4 @@ All via environment variables (see `.env.example`).
 ## Changelog
 
 - 2026-12-12 v1.0: initial spec from the build brief; design review decisions recorded in ADR-0001..0007.
+- 2026-12-12 v1.1: `DATABASE_URL` must log in as `wiselink_sync` (allowlist, parsed with the driver's parser; enforces ADR-0002); database connection failures report a fixed hint instead of a bare error (found during first setup).

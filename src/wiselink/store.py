@@ -79,6 +79,32 @@ class SecretBox:
         self._store.put_secret(name, SecretRow(nonce, ct, self._key_version))
 
 
+_CONNECT_HINTS = (
+    (
+        "password authentication failed",
+        "password rejected; check the user is wiselink_sync.<project-ref> "
+        "and the password matches `alter role wiselink_sync`",
+    ),
+    ("tenant or user not found", "pooler does not know this user; the user must be wiselink_sync.<project-ref>"),
+    ("could not translate host name", "host name not found; copy the Session pooler host from Supabase"),
+    ("nodename nor servname", "host name not found; copy the Session pooler host from Supabase"),
+    ("timeout", "connection timed out; check the host and port 5432, or whether the project is paused"),
+    ("connection refused", "connection refused; check the host and port 5432"),
+    ("ssl", "TLS problem; make sure the URL ends with ?sslmode=require"),
+)
+
+
+def connect_hint(exc: Exception) -> str:
+    """A fixed, non-sensitive hint for a connection failure. The driver's own
+    message is matched but never echoed, since it can contain host and user
+    details."""
+    text = str(exc).lower()
+    for needle, hint in _CONNECT_HINTS:
+        if needle in text:
+            return hint
+    return f"{type(exc).__name__}; check DATABASE_URL"
+
+
 class PostgresStore:
     """Store backed by the ``wiselink`` schema. Each method is its own
     transaction (autocommit) so a crash never loses an earlier write, which
@@ -90,7 +116,7 @@ class PostgresStore:
         try:
             self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15)
         except psycopg.Error as e:
-            raise LedgerError("could not connect to the database") from e
+            raise LedgerError("could not connect to the database: " + connect_hint(e)) from e
         self._psycopg = psycopg
 
     def close(self) -> None:

@@ -84,3 +84,106 @@ def test_alert_message_has_no_sensitive_fields():
     text = message("failed", "garmin_auth_expired", RunCounts(1, 0, 0, 0), "https://github.com/o/r/actions/runs/1")
     assert "garmin_auth_expired" in text and "fetched=1" in text
     assert "kg" not in text and "@" not in text
+
+
+@pytest.mark.parametrize(
+    "user", ["postgres.abcdef", "postgres", "service_role", "supabase_storage_admin", "dashboard_user", "wiselink"]
+)
+def test_refuses_privileged_database_user(user):
+    s = Settings.from_env(
+        {"DATABASE_URL": f"postgresql://{user}:pw@host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"}
+    )
+    with pytest.raises(ConfigError, match="wiselink_sync"):
+        s.require_runtime()
+
+
+def test_accepts_wiselink_sync_user():
+    Settings.from_env(
+        {"DATABASE_URL": "postgresql://wiselink_sync.abcdef:pw@host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"}
+    ).require_runtime()
+
+
+def test_connect_hint_never_echoes_driver_text():
+    from wiselink.store import connect_hint
+
+    e = Exception('FATAL: password authentication failed for user "wiselink_sync.secretref" at 10.1.2.3')
+    hint = connect_hint(e)
+    assert "password rejected" in hint and "secretref" not in hint and "10.1.2.3" not in hint
+    assert connect_hint(Exception("weird")) == "Exception; check DATABASE_URL"
+
+
+def test_bracket_in_password_is_accepted():
+    Settings.from_env(
+        {
+            "DATABASE_URL": "postgresql://wiselink_sync.abcdef:ex[42-secret@host:5432/postgres?sslmode=require",
+            "WISELINK_ENCRYPTION_KEY": "x",
+        }
+    ).require_runtime()
+
+
+def test_missing_user_refused():
+    s = Settings.from_env({"DATABASE_URL": "postgresql://host:5432/postgres", "WISELINK_ENCRYPTION_KEY": "x"})
+    with pytest.raises(ConfigError):
+        s.require_runtime()
+
+
+def test_wyze_login_reason_from_http_error():
+    import requests
+
+    from wiselink.cli import wyze_login_reason
+
+    resp = requests.Response()
+    resp.status_code = 400
+    resp._content = b'{"errorCode": 1000, "description": "UserNameOrPasswordError", "access_token": "zzz"}'
+    reason = wyze_login_reason(requests.HTTPError("400", response=resp))
+    assert "HTTP 400" in reason and "1000" in reason and "UserNameOrPasswordError" in reason
+    assert "Google" in reason and "zzz" not in reason
+
+
+def _http_error(status, body):
+    import requests
+
+    resp = requests.Response()
+    resp.status_code = status
+    resp._content = body
+    return requests.HTTPError(str(status), response=resp)
+
+
+def test_wyze_rate_limit_is_not_password_advice():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    e = _http_error(429, b"{}")
+    assert "wait at least 30 minutes" in wyze_login_reason(e)
+    assert wyze_login_category(e) == "wyze_rate_limited"
+
+
+def test_wyze_too_many_attempts_code_1000():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    class E(Exception):
+        response = {"code": 1000, "msg": "Too many failed attempts"}
+
+    reason = wyze_login_reason(E())
+    assert "wait" in reason and "Google" not in reason
+    assert wyze_login_category(E()) == "wyze_rate_limited"
+
+
+def test_blank_prompt_keeps_field_error(monkeypatch):
+    from wiselink import cli
+
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    monkeypatch.setattr(cli, "_open", lambda s: (type("S", (), {"close": lambda self: None})(), None))
+    monkeypatch.setattr(cli, "_in_ci", lambda: False)
+    with pytest.raises(ConfigError, match="Wyze email is required"):
+        cli.cmd_auth_wyze(Settings.from_env({}), None)
+
+
+def test_wyze_account_locked_is_not_cooldown():
+    from wiselink.cli import wyze_login_category, wyze_login_reason
+
+    class E(Exception):
+        response = {"code": 1003, "msg": "UserIsLocked"}
+
+    reason = wyze_login_reason(E())
+    assert "locked" in reason and "30 minutes" not in reason
+    assert wyze_login_category(E()) == "wyze_login_failed"

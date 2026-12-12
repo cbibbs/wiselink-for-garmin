@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .errors import ConfigError
 
 MASS_UNITS = ("lb", "kg")
+SYNC_ROLE = "wiselink_sync"
 
 
 def _int(env: dict[str, str], name: str, default: int, lo: int, hi: int) -> int:
@@ -82,6 +83,24 @@ class Settings:
             run_url=run_url,
         )
 
+    def check_database_user(self) -> None:
+        """Only run as the least-privilege role (ADR-0002). An allowlist, not a
+        denylist: any other user (owner, service, or custom) is refused. Parsed
+        with the driver's own parser so any password it accepts is accepted."""
+        if not self.database_url:
+            return
+        from psycopg.conninfo import conninfo_to_dict
+
+        try:
+            user = str(conninfo_to_dict(self.database_url).get("user") or "")
+        except Exception as e:
+            raise ConfigError("DATABASE_URL could not be parsed") from e
+        if user.split(".", 1)[0] != SYNC_ROLE:
+            raise ConfigError(
+                f"DATABASE_URL must log in as {SYNC_ROLE}.<project-ref> (README step 2); "
+                "owner and service roles are refused"
+            )
+
     def require_runtime(self) -> None:
         """Check the values a sync run cannot work without."""
         missing = [
@@ -94,3 +113,4 @@ class Settings:
         ]
         if missing:
             raise ConfigError("missing required settings: " + ", ".join(missing))
+        self.check_database_user()
