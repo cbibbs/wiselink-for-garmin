@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Signing secrets live in this environment, limited to main (audit A1-8).
-    environment: release
+    environment: app-signing
     permissions:
       contents: write
     defaults:

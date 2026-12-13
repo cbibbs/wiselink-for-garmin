@@ -198,7 +198,7 @@ base64 < relay.p12 | tr -d '\n' > relay.p12.b64
 ```
 
 `pkcs12 -export` asks for a password: generate a long random one. In
-**Settings → Environments → New environment**, create `release`, set
+**Settings → Environments → New environment**, create `app-signing`, set
 **Deployment branches** to your default branch only, and add environment
 secrets `RELAY_KEYSTORE_B64` (the contents of `relay.p12.b64`) and
 `RELAY_KEYSTORE_PASSWORD`. Keeping them in a branch-restricted environment
