@@ -31,4 +31,4 @@ in writing by the maintainer and listed here.
 | A1-5 | 2026-12-12 | Audit 1: relay token rotation could race an in-flight ingest | Fixed: token row locked `FOR UPDATE`; heartbeat matches the hash |
 | A1-6 | 2026-12-12 | Audit 1: ingest buffered bodies without Content-Length before the size check | Fixed: streaming read stops at 64 KiB |
 | A1-7 | 2026-12-12 | Audit 1: signing key setup files not git-ignored | Fixed: `.gitignore` |
-| A1-8 | 2026-12-12 | Audit 1: APK signing secrets are repository-wide, readable from any branch by a repo writer | Fixing (maintainer chose to close): publish uses a main-only `release` environment |
+| A1-8 | 2026-12-12 | Audit 1: APK signing secrets are repository-wide, readable from any branch by a repo writer | Fixing (maintainer chose to close): publish uses a main-only `app-signing` environment (named `release` in the original fix) |
