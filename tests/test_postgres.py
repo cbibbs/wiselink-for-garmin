@@ -1,4 +1,4 @@
-"""Integration tests against a real Postgres with sql/001_schema.sql and sql/002_relay.sql applied.
+"""Integration tests against a real Postgres with sql/001_schema.sql..003_dispatch.sql applied.
 
 Skipped unless WISELINK_TEST_DATABASE_URL (role wiselink_sync) and
 WISELINK_TEST_ADMIN_URL (owner role) are set. See CONTRIBUTING notes in README.

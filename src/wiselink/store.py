@@ -122,19 +122,20 @@ def connect_hint(exc: Exception) -> str:
 
 def _is_local(dsn: str) -> bool:
     """True only when the DSN itself names this machine (tests, local dev).
-    An omitted host, ``hostaddr`` or environment overrides never count as
-    local, so they cannot bypass certificate verification (audit A2-2)."""
+    An omitted host or a non-loopback ``hostaddr`` (from the DSN or
+    PGHOSTADDR) never counts as local, so neither can bypass certificate
+    verification (audit A2-2)."""
     import os
 
     from psycopg.conninfo import conninfo_to_dict
 
-    if os.environ.get("PGHOST") or os.environ.get("PGHOSTADDR"):
-        return False
     try:
         params = conninfo_to_dict(dsn)
     except Exception:  # malformed DSN: let connect() report it
         return False
-    hostaddr = str(params.get("hostaddr") or "")
+    # An explicit host in the DSN overrides PGHOST, but an inherited
+    # PGHOSTADDR still decides where libpq connects.
+    hostaddr = str(params.get("hostaddr") or os.environ.get("PGHOSTADDR") or "")
     if hostaddr and any(a.strip() not in ("127.0.0.1", "::1") for a in hostaddr.split(",")):
         return False
     host = str(params.get("host") or "")

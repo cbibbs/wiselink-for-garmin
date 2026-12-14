@@ -65,7 +65,7 @@ jobs:
           sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "alter role postgres password '${ADMIN_PW}'" \
             -c "create role anon nologin" -c "create role authenticated nologin"
           export PGPASSWORD="${ADMIN_PW}"
-          for f in sql/001_schema.sql sql/002_relay.sql sql/002_relay.sql; do
+          for f in sql/001_schema.sql sql/002_relay.sql sql/002_relay.sql sql/003_dispatch.sql sql/003_dispatch.sql; do
             psql -q -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f "$f"
           done
           psql -q -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
