@@ -45,8 +45,8 @@ class FakeRelayStore:
     def set_relay_token_hash(self, h):
         self.hash = h
 
-    def prune_inbox(self, before):
-        self.pruned_before = before
+    def prune_inbox(self, before, hard_before):
+        self.pruned_before = (before, hard_before)
         return 0
 
 
@@ -82,7 +82,9 @@ def test_relay_source_fetch_and_prune():
     src.ensure_session()
     got = src.fetch(NOW - timedelta(hours=72), NOW)
     assert [g["key"] for g in got] == ["hc:rec-1"]
-    assert store.pruned_before == NOW - timedelta(days=31)
+    assert store.pruned_before is None  # fetch is read-only (audit A2-4)
+    src.prune()
+    assert store.pruned_before == (NOW - timedelta(days=31), NOW - timedelta(days=400))
 
 
 @pytest.mark.parametrize(

@@ -332,7 +332,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Nothing is saved or scheduled until the user confirms the destination,
+    // so pasted text from someone else cannot silently redirect health data
+    // to their project (audit A2-5).
     private fun applyPairing(p: Pairing) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Send weigh-ins to this project?")
+            .setMessage(
+                "Supabase project: ${p.projectRef}\n\nOnly continue if this is the project ID that " +
+                    "wiselink relay-token printed on your own computer.",
+            )
+            .setPositiveButton("Connect") { _, _ -> savePairing(p) }
+            .setNegativeButton("Cancel") { _, _ -> say("Pairing cancelled. Nothing was saved.") }
+            .show()
+    }
+
+    private fun savePairing(p: Pairing) {
         settings.endpoint = p.endpoint
         settings.saveToken(p.token)
         SyncWorker.schedule(this)

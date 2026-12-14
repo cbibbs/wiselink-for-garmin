@@ -32,3 +32,9 @@ in writing by the maintainer and listed here.
 | A1-6 | 2026-12-12 | Audit 1: ingest buffered bodies without Content-Length before the size check | Fixed: streaming read stops at 64 KiB |
 | A1-7 | 2026-12-12 | Audit 1: signing key setup files not git-ignored | Fixed: `.gitignore` |
 | A1-8 | 2026-12-12 | Audit 1: APK signing secrets are repository-wide, readable from any branch by a repo writer | Fixing (maintainer chose to close): publish uses a main-only `app-signing` environment (named `release` in the original fix) |
+| A2-1 | 2026-12-14 | Audit 2 (PR #10): Garmin web-cookie fallback login saved an unusable session over a working one | Fixed: `auth garmin` saves only bundles with DI access and refresh tokens |
+| A2-2 | 2026-12-14 | Audit 2: database connections without `DATABASE_SSL_ROOT_CERT` did not verify the server | Fixed: the certificate is required for any non-local database |
+| A2-3 | 2026-12-14 | Audit 2: key rotation wrote rows one by one and a running sync could write back with the old key | Fixed: rotation holds the run lease, uses one transaction, and saves are conditional on the key generation |
+| A2-4 | 2026-12-14 | Audit 2: inbox pruning in `fetch` could delete weigh-ins not yet uploaded (dry runs, capped backfills) | Fixed: retention runs only after a successful live sync and keeps rows the ledger has not finished, up to 400 days |
+| A2-5 | 2026-12-14 | Audit 2: pairing code saved and scheduled uploads before the user confirmed the destination project | Fixed: app asks to confirm the project ID first (relay 0.2.1) |
+| A2-6 | 2026-12-14 | Audit 2: private-repository setup exposed production secrets to any collaborator | Fixed (docs): private setup limited to sole-collaborator repositories, with the risk stated |

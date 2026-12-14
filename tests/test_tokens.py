@@ -3,11 +3,12 @@
 import json
 
 import pytest
+from conftest import MemoryStore
 
 from wiselink import crypto
 from wiselink.errors import ConfigError, DecryptError, GarminAuthError, WyzeAuthError
 from wiselink.garmin_sink import GarminSink, parse_weigh_ins
-from wiselink.store import SecretBox
+from wiselink.store import SecretBox, SecretRow
 from wiselink.wyze_source import REFRESH_AFTER_SECONDS, WyzeSource
 
 
@@ -223,3 +224,37 @@ def test_parse_weigh_ins_shapes():
     out = parse_weigh_ins(data)
     assert len(out) == 2 and abs(out[0].weight_kg - 81.6466) < 1e-6
     assert parse_weigh_ins(None) == [] and parse_weigh_ins({"x": 1}) == []
+
+
+def test_garmin_web_only_session_is_not_reusable():
+    from wiselink.garmin_sink import reusable_garmin_tokens
+
+    assert reusable_garmin_tokens(json.dumps({"di_token": "a", "di_refresh_token": "r", "di_client_id": "c"}))
+    assert not reusable_garmin_tokens(json.dumps({"di_token": None, "di_refresh_token": None, "di_client_id": None}))
+    assert not reusable_garmin_tokens(json.dumps({"di_token": "a", "di_refresh_token": None}))
+    assert not reusable_garmin_tokens("not json")
+
+
+def test_stale_key_writer_cannot_overwrite_rotated_row(key):
+    from wiselink import crypto
+    from wiselink.errors import SecretStoreError
+
+    store = MemoryStore()
+    old = SecretBox(store, key)
+    old.save("garmin", {"tokens": "t1"})
+    stale = SecretBox(store, key)
+    assert stale.load("garmin") == {"tokens": "t1"}  # a sync loads generation 1
+    new_key = crypto.parse_key(crypto.generate_key())
+    row = store.get_secret("garmin")
+    nonce, ct = crypto.encrypt(new_key, "garmin", crypto.decrypt(key, "garmin", row.nonce, row.ciphertext))
+    store.replace_secrets({"garmin": (SecretRow(nonce, ct, row.key_version + 1), row.key_version)})
+    with pytest.raises(SecretStoreError):
+        stale.save("garmin", {"tokens": "t2"})
+    assert SecretBox(store, new_key).load("garmin") == {"tokens": "t1"}
+
+
+def test_fresh_login_keeps_row_generation(key):
+    store = MemoryStore()
+    store.put_secret("garmin", SecretRow(b"n" * 12, b"x", 3))
+    SecretBox(store, key).save("garmin", {"tokens": "t"})  # e.g. `wiselink auth garmin`
+    assert store.get_secret("garmin").key_version == 3

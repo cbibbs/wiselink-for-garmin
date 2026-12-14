@@ -45,6 +45,16 @@ def _register(tokens_json: str) -> None:
             register_secret(v)
 
 
+def reusable_garmin_tokens(tokens_json: str | None) -> bool:
+    """True when a ``client.dumps()`` bundle can restore and refresh a session
+    with no password: it must hold the DI access and refresh tokens."""
+    try:
+        data = json.loads(tokens_json or "")
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("di_token")) and bool(data.get("di_refresh_token"))
+
+
 class GarminSink:
     def __init__(self, box: SecretBox, *, factory: Callable[[], Any] = _default_factory) -> None:
         self._box = box
