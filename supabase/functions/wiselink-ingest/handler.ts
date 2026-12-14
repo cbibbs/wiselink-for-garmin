@@ -49,7 +49,6 @@ export async function handle(req: Request): Promise<Response> {
 
   const presented = await sha256Hex(token);
   try {
-    let lastDispatch: Date | null = null;
     const inserted = await sql.begin(async (tx) => {
       // Least privilege for everything below (wiselink_ingest: insert inbox, touch token row).
       await tx`set local role wiselink_ingest`;
@@ -59,10 +58,8 @@ export async function handle(req: Request): Promise<Response> {
       // the second check fail (Devin audit 1).
       const peek = await tx`select token_sha256 from wiselink.relay_token where id`;
       if (peek.length !== 1 || !constantTimeEqual(peek[0].token_sha256, presented)) return null;
-      const rows = await tx`
-        select token_sha256, last_dispatch_at from wiselink.relay_token where id for update`;
+      const rows = await tx`select token_sha256 from wiselink.relay_token where id for update`;
       if (rows.length !== 1 || !constantTimeEqual(rows[0].token_sha256, presented)) return null;
-      lastDispatch = rows[0].last_dispatch_at;
       let count = 0;
       for (const w of items) {
         const r = await tx`
@@ -80,20 +77,32 @@ export async function handle(req: Request): Promise<Response> {
     });
     if (inserted === null) return reply(401, { error: "unauthorized" });
     console.log(`ingest ok received=${items.length} inserted=${inserted}`);
-    let synced = false;
-    if (dispatchCfg && shouldDispatch(inserted, lastDispatch, new Date())) {
-      synced = await dispatch(dispatchCfg);
-      if (synced) {
-        await sql.begin(async (tx) => {
-          await tx`set local role wiselink_ingest`;
-          await tx`update wiselink.relay_token set last_dispatch_at = now() where id`;
-        });
-      }
-    }
+    const synced = dispatchCfg ? await maybeStartSync(inserted) : false;
     return reply(200, { received: items.length, inserted, sync_started: synced });
   } catch (e) {
     console.error(`ingest failed (${e instanceof Error ? e.name : "error"})`);
     if (Deno.env.get("WISELINK_DEBUG")) console.error(e);
     return reply(500, { error: "server_error" });
+  }
+}
+
+// Runs after the ingest has committed and never affects its result, so a
+// missing migration 003 or a GitHub outage cannot reject weigh-ins (ADR-0009).
+async function maybeStartSync(inserted: number): Promise<boolean> {
+  try {
+    const rows = await sql.begin(async (tx) => {
+      await tx`set local role wiselink_ingest`;
+      return await tx`select last_dispatch_at from wiselink.relay_token where id`;
+    });
+    if (rows.length !== 1 || !shouldDispatch(inserted, rows[0].last_dispatch_at, new Date())) return false;
+    if (!(await dispatch(dispatchCfg!))) return false;
+    await sql.begin(async (tx) => {
+      await tx`set local role wiselink_ingest`;
+      await tx`update wiselink.relay_token set last_dispatch_at = now() where id`;
+    });
+    return true;
+  } catch (e) {
+    console.error(`dispatch skipped (${e instanceof Error ? e.name : "error"})`);
+    return false;
   }
 }
