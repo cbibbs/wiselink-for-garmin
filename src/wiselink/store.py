@@ -121,15 +121,26 @@ def connect_hint(exc: Exception) -> str:
 
 
 def _is_local(dsn: str) -> bool:
-    """True when the DSN points only at this machine (tests, local dev)."""
+    """True only when the DSN itself names this machine (tests, local dev).
+    An omitted host, ``hostaddr`` or environment overrides never count as
+    local, so they cannot bypass certificate verification (audit A2-2)."""
+    import os
+
     from psycopg.conninfo import conninfo_to_dict
 
+    if os.environ.get("PGHOST") or os.environ.get("PGHOSTADDR"):
+        return False
     try:
-        host = str(conninfo_to_dict(dsn).get("host") or "")
+        params = conninfo_to_dict(dsn)
     except Exception:  # malformed DSN: let connect() report it
         return False
-    hosts = [h.strip() for h in host.split(",")] if host else [""]
-    return all(h in ("", "localhost", "127.0.0.1", "::1") or h.startswith("/") for h in hosts)
+    hostaddr = str(params.get("hostaddr") or "")
+    if hostaddr and any(a.strip() not in ("127.0.0.1", "::1") for a in hostaddr.split(",")):
+        return False
+    host = str(params.get("host") or "")
+    if not host:
+        return False
+    return all(h.strip() in ("localhost", "127.0.0.1", "::1") or h.strip().startswith("/") for h in host.split(","))
 
 
 class PostgresStore:

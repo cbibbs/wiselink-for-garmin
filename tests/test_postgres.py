@@ -175,3 +175,35 @@ def test_replace_secrets_is_atomic_and_rejects_stale_writers(pg):
     with pytest.raises(SecretStoreError):  # a writer that loaded generation 1
         pg.put_secret("garmin", SecretRow(b"n" * 12, b"stale", 1), expect_version=1)
     assert pg.get_secret("garmin").ciphertext == b"g2"
+
+
+def test_rotate_key_reports_success_when_lease_release_fails(pg, key, monkeypatch, capsys):
+    import argparse
+
+    from wiselink import cli, crypto
+    from wiselink.config import Settings
+    from wiselink.errors import LedgerError
+    from wiselink.store import SecretBox
+
+    SecretBox(pg, key).save("garmin", {"tokens": "t"})
+    new_key = crypto.generate_key()
+    monkeypatch.setenv("WISELINK_NEW_ENCRYPTION_KEY", new_key)
+    monkeypatch.setattr(cli, "_open", lambda s: (pg, None))
+
+    def boom(holder):
+        raise LedgerError("release")
+
+    monkeypatch.setattr(pg, "release_lease", boom)
+    monkeypatch.setattr(pg, "close", lambda: None)
+    import dataclasses
+
+    settings = dataclasses.replace(Settings.from_env({}), encryption_key=key_text(key))
+    assert cli.cmd_rotate_key(settings, argparse.Namespace()) == 0
+    assert "Re-encrypted 1 secret(s)" in capsys.readouterr().out
+    assert SecretBox(pg, crypto.parse_key(new_key)).load("garmin") == {"tokens": "t"}
+
+
+def key_text(key: bytes) -> str:
+    import base64
+
+    return base64.b64encode(key).decode()

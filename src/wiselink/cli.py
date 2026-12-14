@@ -393,8 +393,12 @@ def cmd_rotate_key(settings: Settings, args: argparse.Namespace) -> int:
         if rows:
             store.replace_secrets(rows)
     finally:
-        store.release_lease(holder)
-        store.close()
+        try:  # best effort: the rotation has committed by now and must be reported
+            store.release_lease(holder)
+        except WiseLinkError as e:
+            log.warning("could not release the rotation lease (%s); it expires on its own", e.category)
+        finally:
+            store.close()
     print(f"Re-encrypted {len(rows)} secret(s). Update WISELINK_ENCRYPTION_KEY everywhere now.")
     return 0
 
