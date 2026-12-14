@@ -23,7 +23,7 @@ in writing by the maintainer and listed here.
 |----|------|---------|------------|
 | AR-1 | 2026-12-12 | Depends on unofficial Wyze and Garmin APIs | Accepted by maintainer (Christopher), 2026-12-14 |
 | AR-2 | 2026-12-12 | GitHub account compromise exposes key and DB credential | Accepted by maintainer (Christopher), 2026-12-14 |
-| AR-3 | 2026-12-12 | GitHub cron timing is best effort | Accepted by maintainer (Christopher), 2026-12-14 |
+| AR-3 | 2026-12-12 | GitHub cron timing is best effort | Accepted by maintainer (Christopher), 2026-12-14; mitigated by ADR-0009 (ingest starts the sync) |
 | A1-1 | 2026-12-12 | Audit 1 (PR #4): capped or failed runs could leave weigh-ins outside the next look-back window | Fixed: window reaches back to the last complete run (max 30 days) |
 | A1-2 | 2026-12-12 | Audit 1: Wyze cloud source read SDK `weight` (pounds) and mixed units | Fixed: adapter reads raw kg; `WYZE_MASS_UNIT` defaults to `kg` (ADR-0006) |
 | A1-3 | 2026-12-12 | Audit 1: relay could send empty heartbeats without background read access | Fixed: worker sends nothing, so `relay_stale` fires |

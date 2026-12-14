@@ -96,7 +96,8 @@ pip install --no-deps -e .
 
 1. In your Supabase project open **SQL Editor**, paste
    [`sql/001_schema.sql`](sql/001_schema.sql), and run it. Then do the same
-   with [`sql/002_relay.sql`](sql/002_relay.sql). They create a `wiselink`
+   with [`sql/002_relay.sql`](sql/002_relay.sql) and
+   [`sql/003_dispatch.sql`](sql/003_dispatch.sql). They create a `wiselink`
    schema, a `wiselink_sync` login role that can only use WiseLink's own
    tables, and a `wiselink_ingest` role (no login) that can only add rows to
    the relay inbox.
@@ -132,6 +133,17 @@ pip install --no-deps -e .
    It needs no secrets of its own: it uses Supabase's built-in database URL
    and immediately switches to the `wiselink_ingest` role. JWT verification is
    off because the relay authenticates with its own token (checked by hash).
+6. Recommended: let the ingest function start the Garmin sync (ADR-0009).
+   GitHub's hourly schedule is best effort and often skips runs. Create a
+   [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+   with **Repository access: Only select repositories** → this repository,
+   **Permissions → Actions: Read and write** (nothing else), and an
+   expiry you will remember. In Supabase open **Edge Functions → Secrets**
+   and add `GITHUB_DISPATCH_TOKEN` (the token) and `GITHUB_REPOSITORY`
+   (`OWNER/REPO`). The function then starts a sync within a minute or two of
+   a new weigh-in, and at most hourly on the phone's check-ins otherwise.
+   Without these secrets it only stores weigh-ins and the schedule does the
+   rest.
 
 ### 3. Local configuration
 
@@ -237,7 +249,8 @@ Optional **environment variables** (same page): `TIMEZONE` (default
 ### 8. Turn it on
 
 Go to **Actions**, enable workflows if asked, open **sync**, and click **Run
-workflow**. Afterwards it runs every hour on its own. The first run also
+workflow**. Afterwards it runs when the relay delivers a new weigh-in (if
+step 2.6 is set up) and on GitHub's hourly schedule. The first run also
 backfills the last `BACKFILL_DAYS` (default 2) days.
 
 ### 9. Verify
@@ -289,6 +302,7 @@ means the token was replaced; run `wiselink relay-token` and paste the new pairi
 | Encryption key | GitHub environment secret, your password manager, local `.env` | never in Supabase |
 | Database URL | GitHub environment secret, local `.env` | role limited to the `wiselink` schema |
 | Alert URLs | GitHub environment secret | |
+| GitHub dispatch token (optional) | Supabase Edge Function secret | fine-grained, this repository, Actions only |
 
 To revoke everything: change your Garmin (and Wyze) password, which kills the
 tokens, delete any Wyze API key in the developer console, delete the
@@ -348,7 +362,7 @@ ruff check src tests && bandit -q -r src -c pyproject.toml
 
 Database integration tests run when `WISELINK_TEST_DATABASE_URL` (as
 `wiselink_sync`) and `WISELINK_TEST_ADMIN_URL` (as the owner) point at a
-Postgres with `sql/001_schema.sql` and `sql/002_relay.sql` applied. The
+Postgres with `sql/001_schema.sql` to `sql/003_dispatch.sql` applied. The
 ingest function is tested with Deno from `supabase/functions/wiselink-ingest`
 (`deno test --allow-env --allow-net`); the relay app with
 `cd android && ./gradlew testDebugUnitTest lintDebug`.

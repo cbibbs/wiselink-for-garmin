@@ -30,7 +30,7 @@ deleted from Garmin), non-Wyze sources.
 
 | ID | Requirement |
 |----|-------------|
-| FR-1 | A scheduled job runs at a configurable cadence (default hourly) with no manual step per weigh-in. |
+| FR-1 | A scheduled job runs at a configurable cadence (default hourly) with no manual step per weigh-in; when configured, the ingest function also starts it on new weigh-ins (ADR-0009). |
 | FR-2 | Each run fetches weigh-ins from the configured source (`WISELINK_SOURCE`: `relay`, the default, reads `wiselink.inbox` filled by the phone relay; `wyze` calls the Wyze cloud API) for the configured scale user in the window `[now - LOOKBACK_HOURS, now]` (default 72 h). On the first run the window starts at `now - BACKFILL_DAYS` (default 2 days, max 365). After failed or upload-capped runs the window reaches back to the start of the last complete run minus the look-back (at most 30 days), so nothing is skipped. A long look-back catches records the scale or phone uploads late. |
 | FR-3 | Each record that is not already in the ledger as `synced` is mapped (section 4) and uploaded to Garmin Connect as a FIT weight-scale file. |
 | FR-4 | A record is marked `synced` in the ledger only after Garmin returns a successful upload response with no reported import failure. |
@@ -216,6 +216,7 @@ database credential; weigh-in health data in transit.
 | Alert webhook URL | GitHub environment secret | same | Spam to the alert channel | alerts carry no sensitive data |
 | Ledger data (weights) | Supabase | DB role, Supabase project owners | Personal health data exposure | stored minimally: instant, weight kg, status; no body composition stored |
 | Relay token | phone (Keystore-encrypted); hash in DB | the phone app; anyone with DB access sees only the hash | Insert fake weigh-ins (plausibility checks, visible in Garmin), spoof heartbeat; no read access | rotate with `wiselink relay-token`; Edge Function compares in constant time and runs as NOLOGIN role `wiselink_ingest` (insert into `inbox`, read/update `relay_token` only) |
+| GitHub dispatch token (optional, ADR-0009) | Supabase Edge Function secret | Supabase project owners, the ingest function | Start, cancel, re-run or delete workflow runs of this one repository; cannot read repository secrets or change code | fine-grained, single repository, Actions only, with an expiry; only the HTTP status is logged |
 | Inbox (weights, body composition) | Supabase `wiselink.inbox` | `wiselink_sync`, `wiselink_ingest` (insert only), project owners | Personal health data exposure | not exposed via Data API; RLS on; rows deleted 30 days after sync |
 | Logs | GitHub Actions logs (public repo: visible to anyone) | **public** | Anything logged is public | logs carry counts, timestamps rounded to minute, statuses only; redaction filter scrubs registered secret values; third-party loggers capped at WARNING |
 

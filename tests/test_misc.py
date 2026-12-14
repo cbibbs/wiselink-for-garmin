@@ -221,5 +221,15 @@ def test_remote_database_requires_root_cert():
     assert not _is_local("postgresql://u:p@aws-0-us-east-2.pooler.supabase.com:5432/postgres")
     assert not _is_local("dbname=postgres")  # host would come from PGHOST or a default
     assert not _is_local("host=localhost hostaddr=203.0.113.5")
+
     with pytest.raises(ConfigError, match="DATABASE_SSL_ROOT_CERT"):
         PostgresStore("postgresql://u:p@db.example.invalid:5432/postgres")
+
+
+def test_is_local_environment(monkeypatch):
+    from wiselink.store import _is_local
+
+    monkeypatch.setenv("PGHOST", "db.example.com")
+    assert _is_local("postgresql://u@localhost/db")  # the DSN's host wins over PGHOST
+    monkeypatch.setenv("PGHOSTADDR", "203.0.113.5")
+    assert not _is_local("postgresql://u@localhost/db")  # but PGHOSTADDR picks the address

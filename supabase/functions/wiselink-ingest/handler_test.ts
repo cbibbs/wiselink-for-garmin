@@ -138,3 +138,45 @@ Deno.test({
   sanitizeResources: false,
   sanitizeOps: false,
 });
+
+import { dispatch, dispatchConfig, FALLBACK_GAP_MS, NEW_DATA_GAP_MS, shouldDispatch } from "./dispatch.ts";
+
+Deno.test("dispatch config requires token and a valid repository", () => {
+  const env = (m: Record<string, string>) => (k: string) => m[k];
+  assertEquals(dispatchConfig(env({})), null);
+  assertEquals(dispatchConfig(env({ GITHUB_DISPATCH_TOKEN: "t" })), null);
+  assertEquals(dispatchConfig(env({ GITHUB_DISPATCH_TOKEN: "t", GITHUB_REPOSITORY: "a/b/../c" })), null);
+  assertEquals(dispatchConfig(env({ GITHUB_DISPATCH_TOKEN: "t", GITHUB_REPOSITORY: "owner/repo" })), {
+    token: "t",
+    repository: "owner/repo",
+    workflow: "sync.yml",
+    ref: "main",
+  });
+});
+
+Deno.test("dispatch timing: new data soon, heartbeat hourly", () => {
+  const now = new Date("2026-12-14T12:00:00Z");
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+  assertEquals(shouldDispatch(1, null, now), true);
+  assertEquals(shouldDispatch(1, ago(NEW_DATA_GAP_MS - 1), now), false);
+  assertEquals(shouldDispatch(1, ago(NEW_DATA_GAP_MS), now), true);
+  assertEquals(shouldDispatch(0, ago(FALLBACK_GAP_MS - 1), now), false);
+  assertEquals(shouldDispatch(0, ago(FALLBACK_GAP_MS), now), true);
+  assertEquals(shouldDispatch(0, null, now), true);
+});
+
+Deno.test("dispatch posts to the workflow and reports 204 only", async () => {
+  const cfg = { token: "secret-token", repository: "owner/repo", workflow: "sync.yml", ref: "main" };
+  let seen: { url: string; init?: RequestInit } | null = null;
+  const ok = ((url: string, init?: RequestInit) => {
+    seen = { url, init };
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }) as unknown as typeof fetch;
+  assertEquals(await dispatch(cfg, ok), true);
+  assertEquals(seen!.url, "https://api.github.com/repos/owner/repo/actions/workflows/sync.yml/dispatches");
+  assertEquals(JSON.parse(String(seen!.init?.body)), { ref: "main" });
+  const denied = (() => Promise.resolve(new Response("no", { status: 403 }))) as unknown as typeof fetch;
+  assertEquals(await dispatch(cfg, denied), false);
+  const boom = (() => Promise.reject(new TypeError("network"))) as unknown as typeof fetch;
+  assertEquals(await dispatch(cfg, boom), false);
+});
