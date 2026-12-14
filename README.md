@@ -74,9 +74,14 @@ supports the `production` environment that scopes the secrets to your default
 branch. WiseLink's logs contain no secrets or weights, but workflow logs of a
 public repository are visible to anyone, so they do show when runs happen.
 **Private** hides the logs, but on the free plan environments are not
-available for private repositories: delete the `environment: production` line
-from `.github/workflows/sync.yml` and add the secrets as repository secrets
-instead.
+available for private repositories, so the secrets would have to be
+repository secrets. Anyone with write access can then read them by pushing a
+workflow to any branch. Only do this if you are the repository's sole
+collaborator, and never add collaborators to it later: delete the
+`environment:` lines from `.github/workflows/sync.yml` and
+`.github/workflows/android.yml` and add the secrets as repository secrets.
+Otherwise use a public repository or a paid plan that supports environments
+on private repositories.
 
 Clone it to your computer and install:
 
@@ -117,7 +122,8 @@ pip install --no-deps -e .
    `production` environment **variable** in GitHub (it is public, not a
    secret) and, for local commands, your `.env` (on one line with `\n` for
    line breaks, or exported from the file). With it WiseLink connects with
-   `sslmode=verify-full`; without it, it logs a warning.
+   `sslmode=verify-full`. It is required: without it WiseLink refuses to
+   connect to a remote database.
 5. Deploy the ingest function with the
    [Supabase CLI](https://supabase.com/docs/guides/cli):
    ```sh

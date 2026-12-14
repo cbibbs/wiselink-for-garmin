@@ -236,7 +236,7 @@ All via environment variables (see `.env.example`).
 | Name | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | required | Supabase session pooler URL for role `wiselink_sync`, `sslmode=require` |
-| `DATABASE_SSL_ROOT_CERT` | unset (warning) | PEM of the database CA; when set, connect with `sslmode=verify-full` (audit A1-4) |
+| `DATABASE_SSL_ROOT_CERT` | required for a remote database | PEM of the database CA; connect with `sslmode=verify-full` (audits A1-4, A2-2) |
 | `WISELINK_ENCRYPTION_KEY` | required | base64, 32 bytes |
 | `WISELINK_SOURCE` | `relay` | `relay` (Health Connect phone relay) or `wyze` (Wyze cloud API) |
 | `RELAY_STALE_HOURS` | `26` | 1 to 720; relay heartbeat age that fails the run |

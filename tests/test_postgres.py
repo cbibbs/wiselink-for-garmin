@@ -145,7 +145,12 @@ def test_relay_store_methods(pg):
         )
     rows = pg.inbox_rows(now - timedelta(days=2), now)
     assert [r["source_id"] for r in rows] == ["a"]
-    assert pg.prune_inbox(now - timedelta(days=31)) == 1
+    # 'old' has no finished ledger entry yet, so retention keeps it (audit A2-4).
+    assert pg.prune_inbox(now - timedelta(days=31), now - timedelta(days=400)) == 0
+    pg.ledger_insert_rejected("hc:old", now - timedelta(days=40), "test")
+    assert pg.prune_inbox(now - timedelta(days=31), now - timedelta(days=400)) == 1
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("delete from wiselink.ledger where key = 'hc:old'")
     assert pg.status()["relay"] is not None
 
 
@@ -154,3 +159,19 @@ def test_sync_role_cannot_insert_inbox():
 
     with psycopg.connect(DSN, autocommit=True) as c, pytest.raises(psycopg.Error):
         c.execute("insert into wiselink.inbox (source_id, measured_at, weight_kg, origin) values ('x', now(), 80, 'o')")
+
+
+def test_replace_secrets_is_atomic_and_rejects_stale_writers(pg):
+    from wiselink.errors import SecretStoreError
+    from wiselink.store import SecretRow
+
+    pg.put_secret("wyze", SecretRow(b"n" * 12, b"w1", 1))
+    pg.put_secret("garmin", SecretRow(b"n" * 12, b"g1", 1))
+    with pytest.raises(SecretStoreError):  # garmin is not in generation 5: roll back both
+        pg.replace_secrets({"wyze": (SecretRow(b"n" * 12, b"w2", 2), 1), "garmin": (SecretRow(b"n" * 12, b"g2", 6), 5)})
+    assert pg.get_secret("wyze").ciphertext == b"w1"
+    pg.replace_secrets({"wyze": (SecretRow(b"n" * 12, b"w2", 2), 1), "garmin": (SecretRow(b"n" * 12, b"g2", 2), 1)})
+    assert pg.get_secret("garmin").key_version == 2
+    with pytest.raises(SecretStoreError):  # a writer that loaded generation 1
+        pg.put_secret("garmin", SecretRow(b"n" * 12, b"stale", 1), expect_version=1)
+    assert pg.get_secret("garmin").ciphertext == b"g2"

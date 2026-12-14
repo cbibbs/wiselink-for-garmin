@@ -75,6 +75,12 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         except WiseLinkError as e:  # lease or ledger failure before the run started
             log.error("run failed: %s", e.category)
             result = RunResult("failed", e.category, RunCounts())
+        else:
+            if settings.source == "relay" and not args.dry_run and result.outcome == "ok":
+                try:
+                    source.prune()
+                except WiseLinkError as e:
+                    log.warning("inbox retention skipped (%s)", e.category)
         finally:
             store.close()
     if not args.dry_run:
@@ -179,7 +185,7 @@ def cmd_auth_wyze(settings: Settings, args: argparse.Namespace) -> int:
 def cmd_auth_garmin(settings: Settings, args: argparse.Namespace) -> int:
     from garminconnect import Garmin
 
-    from .garmin_sink import ROW_NAME
+    from .garmin_sink import ROW_NAME, reusable_garmin_tokens
 
     if _in_ci():
         raise ConfigError("auth commands are interactive; run them on your own computer")
@@ -192,7 +198,17 @@ def cmd_auth_garmin(settings: Settings, args: argparse.Namespace) -> int:
         prompt_mfa=lambda: _prompt("Garmin MFA code"),
     )
     api.login()
-    box.save(ROW_NAME, {"tokens": api.client.dumps()})
+    tokens = api.client.dumps()
+    if not reusable_garmin_tokens(tokens):
+        # Garmin can fall back to a web-cookie session that garminconnect
+        # cannot serialize; saving it would replace a working session with
+        # one the schedule cannot restore (audit A2-1).
+        store.close()
+        raise ConfigError(
+            "Garmin signed in, but only with a browser-style session that cannot be reused unattended. "
+            "Your stored Garmin session was left unchanged; try again later."
+        )
+    box.save(ROW_NAME, {"tokens": tokens})
     store.close()
     print("Garmin session stored (encrypted).")
     return 0
@@ -321,6 +337,8 @@ def cmd_relay_token(settings: Settings, args: argparse.Namespace) -> int:
         print()
     print(f"  {code}")
     print()
+    ref = ingest_url.split("//", 1)[1].split(".", 1)[0]
+    print(f"The app will ask you to confirm project {ref}; only accept that ID.")
     print(f"Manual entry: URL {ingest_url}")
     print(f"              token {token}")
     return 0
@@ -355,17 +373,28 @@ def cmd_keygen(settings: Settings, args: argparse.Namespace) -> int:
 
 def cmd_rotate_key(settings: Settings, args: argparse.Namespace) -> int:
     new_key = crypto.parse_key(os.environ.get("WISELINK_NEW_ENCRYPTION_KEY"))
-    store, box = _open(settings)
+    store, _box = _open(settings)
     old_key = crypto.parse_key(settings.encryption_key)
-    rows: dict[str, tuple[bytes, int]] = {}
-    for name in ("wyze", "garmin"):
-        row = store.get_secret(name)
-        if row:
-            rows[name] = (crypto.decrypt(old_key, name, row.nonce, row.ciphertext), row.key_version)
-    for name, (plaintext, version) in rows.items():
-        nonce, ct = crypto.encrypt(new_key, name, plaintext)
-        store.put_secret(name, SecretRow(nonce, ct, version + 1))
-    store.close()
+    holder = f"rotate-key-{os.getpid()}"
+    # Hold the run lease so no sync starts mid-rotation, and rotate every row
+    # in one transaction, each only if still in the generation read here; a
+    # sync that loaded the old key cannot write back afterwards (audit A2-3).
+    if not store.acquire_lease(holder):
+        store.close()
+        raise ConfigError("a sync is running; try again in a few minutes")
+    try:
+        rows: dict[str, tuple[SecretRow, int]] = {}
+        for name in ("wyze", "garmin"):
+            row = store.get_secret(name)
+            if row:
+                plaintext = crypto.decrypt(old_key, name, row.nonce, row.ciphertext)
+                nonce, ct = crypto.encrypt(new_key, name, plaintext)
+                rows[name] = (SecretRow(nonce, ct, row.key_version + 1), row.key_version)
+        if rows:
+            store.replace_secrets(rows)
+    finally:
+        store.release_lease(holder)
+        store.close()
     print(f"Re-encrypted {len(rows)} secret(s). Update WISELINK_ENCRYPTION_KEY everywhere now.")
     return 0
 

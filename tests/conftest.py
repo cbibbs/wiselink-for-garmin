@@ -41,9 +41,25 @@ class MemoryStore:
     def get_secret(self, name: str) -> SecretRow | None:
         return self.secrets.get(name)
 
-    def put_secret(self, name: str, row: SecretRow) -> None:
+    def put_secret(self, name: str, row: SecretRow, expect_version: int | None = None) -> None:
         self._maybe_fail("put_secret")
+        if expect_version is not None:
+            cur = self.secrets.get(name)
+            if cur is None or cur.key_version != expect_version:
+                from wiselink.errors import SecretStoreError
+
+                raise SecretStoreError("stale writer")
         self.secrets[name] = row
+
+    def replace_secrets(self, rows) -> None:
+        from wiselink.errors import SecretStoreError
+
+        for name, (_row, expect) in rows.items():
+            cur = self.secrets.get(name)
+            if cur is None or cur.key_version != expect:
+                raise SecretStoreError("changed during rotation")
+        for name, (row, _expect) in rows.items():
+            self.secrets[name] = row
 
     def ledger_rows(self, keys, instants):
         return [

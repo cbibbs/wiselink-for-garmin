@@ -16,6 +16,7 @@ from .errors import RelayNotConfiguredError, RelayStaleError
 
 log = logging.getLogger(__name__)
 INBOX_RETENTION_DAYS = 31  # longer than the maximum LOOKBACK_HOURS (720)
+INBOX_HARD_RETENTION_DAYS = 400  # longer than the maximum BACKFILL_DAYS (365)
 TOKEN_BYTES = 32
 
 
@@ -67,11 +68,19 @@ class RelaySource:
             raise RelayStaleError(f"the phone relay last checked in {int(age.total_seconds() // 3600)} h ago")
 
     def fetch(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
-        rows = self._store.inbox_rows(start, end)
-        removed = self._store.prune_inbox(self._clock() - timedelta(days=INBOX_RETENTION_DAYS))
+        return [inbox_to_record(r) for r in self._store.inbox_rows(start, end)]
+
+    def prune(self) -> int:
+        """Retention, run only after a successful live sync: rows the ledger
+        has finished with go after INBOX_RETENTION_DAYS, anything else only
+        once it is older than any backfill can reach (audit A2-4)."""
+        now = self._clock()
+        removed = self._store.prune_inbox(
+            now - timedelta(days=INBOX_RETENTION_DAYS), now - timedelta(days=INBOX_HARD_RETENTION_DAYS)
+        )
         if removed:
             log.info("pruned %d old inbox row(s)", removed)
-        return [inbox_to_record(r) for r in rows]
+        return removed
 
 
 def new_relay_token() -> tuple[str, str]:

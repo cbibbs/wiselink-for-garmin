@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from . import crypto
-from .errors import LedgerError, SecretStoreError
+from .errors import ConfigError, LedgerError, SecretStoreError
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +44,8 @@ class Store(Protocol):
     def acquire_lease(self, holder: str, seconds: int = LEASE_SECONDS) -> bool: ...
     def release_lease(self, holder: str) -> None: ...
     def get_secret(self, name: str) -> SecretRow | None: ...
-    def put_secret(self, name: str, row: SecretRow) -> None: ...
+    def put_secret(self, name: str, row: SecretRow, expect_version: int | None = None) -> None: ...
+    def replace_secrets(self, rows: dict[str, tuple[SecretRow, int]]) -> None: ...
     def ledger_rows(self, keys: list[str], instants: list[datetime]) -> list[LedgerRow]: ...
     def ledger_insert_pending(self, key: str, measured_at: datetime, weight_kg: float) -> None: ...
     def ledger_set(self, key: str, status: str, reason: str | None = None) -> None: ...
@@ -64,11 +65,16 @@ class SecretBox:
         self._store = store
         self._key = key
         self._key_version = key_version
+        # Key generation of each row as loaded. A save only replaces that same
+        # generation, so a process still holding a key that `rotate-key` has
+        # since replaced cannot overwrite the rotated row (audit A2-3).
+        self._loaded: dict[str, int] = {}
 
     def load(self, name: str) -> dict[str, Any] | None:
         row = self._store.get_secret(name)
         if row is None:
             return None
+        self._loaded[name] = row.key_version
         plaintext = crypto.decrypt(self._key, name, row.nonce, row.ciphertext)
         try:
             data = json.loads(plaintext)
@@ -80,7 +86,12 @@ class SecretBox:
 
     def save(self, name: str, data: dict[str, Any]) -> None:
         nonce, ct = crypto.encrypt(self._key, name, json.dumps(data, separators=(",", ":")).encode())
-        self._store.put_secret(name, SecretRow(nonce, ct, self._key_version))
+        if name in self._loaded:
+            version = self._loaded[name]
+            self._store.put_secret(name, SecretRow(nonce, ct, version), expect_version=version)
+            return
+        existing = self._store.get_secret(name)  # a fresh login replaces the row in its current generation
+        self._store.put_secret(name, SecretRow(nonce, ct, existing.key_version if existing else self._key_version))
 
 
 _CONNECT_HINTS = (
@@ -109,6 +120,18 @@ def connect_hint(exc: Exception) -> str:
     return f"{type(exc).__name__}; check DATABASE_URL"
 
 
+def _is_local(dsn: str) -> bool:
+    """True when the DSN points only at this machine (tests, local dev)."""
+    from psycopg.conninfo import conninfo_to_dict
+
+    try:
+        host = str(conninfo_to_dict(dsn).get("host") or "")
+    except Exception:  # malformed DSN: let connect() report it
+        return False
+    hosts = [h.strip() for h in host.split(",")] if host else [""]
+    return all(h in ("", "localhost", "127.0.0.1", "::1") or h.startswith("/") for h in hosts)
+
+
 class PostgresStore:
     """Store backed by the ``wiselink`` schema. Each method is its own
     transaction (autocommit) so a crash never loses an earlier write, which
@@ -127,8 +150,10 @@ class PostgresStore:
             with os.fdopen(fd, "w") as f:
                 f.write(ssl_root_cert)
             tls = {"sslmode": "verify-full", "sslrootcert": path}
-        else:
-            log.warning("database server certificate not verified; set DATABASE_SSL_ROOT_CERT (README step 2)")
+        elif not _is_local(dsn):
+            # Without the CA, sslmode=require encrypts but cannot detect an
+            # impostor server, so refuse rather than warn (audit A2-2).
+            raise ConfigError("DATABASE_SSL_ROOT_CERT is required to verify the database server (README step 4a)")
         try:
             self._conn = psycopg.connect(dsn, autocommit=True, connect_timeout=15, **tls)
         except psycopg.Error as e:
@@ -172,14 +197,39 @@ class PostgresStore:
         nonce, ct, ver = rows[0]
         return SecretRow(bytes(nonce), bytes(ct), int(ver))
 
-    def put_secret(self, name: str, row: SecretRow) -> None:
-        self._exec(
-            "insert into wiselink.secret (name, nonce, ciphertext, key_version, updated_at) "
-            "values (%s, %s, %s, %s, now()) on conflict (name) do update set "
-            "nonce = excluded.nonce, ciphertext = excluded.ciphertext, "
-            "key_version = excluded.key_version, updated_at = now()",
-            (name, row.nonce, row.ciphertext, row.key_version),
+    def put_secret(self, name: str, row: SecretRow, expect_version: int | None = None) -> None:
+        if expect_version is None:
+            self._exec(
+                "insert into wiselink.secret (name, nonce, ciphertext, key_version, updated_at) "
+                "values (%s, %s, %s, %s, now()) on conflict (name) do update set "
+                "nonce = excluded.nonce, ciphertext = excluded.ciphertext, "
+                "key_version = excluded.key_version, updated_at = now()",
+                (name, row.nonce, row.ciphertext, row.key_version),
+            )
+            return
+        updated = self._exec(
+            "update wiselink.secret set nonce = %s, ciphertext = %s, key_version = %s, updated_at = now() "
+            "where name = %s and key_version = %s returning name",
+            (row.nonce, row.ciphertext, row.key_version, name, expect_version),
         )
+        if not updated:
+            raise SecretStoreError(f"{name} session was re-encrypted by another process; not overwritten")
+
+    def replace_secrets(self, rows: dict[str, tuple[SecretRow, int]]) -> None:
+        """Replace several rows in one transaction, each only if it is still
+        in the expected key generation (key rotation, audit A2-3)."""
+        try:
+            with self._conn.transaction(), self._conn.cursor() as cur:
+                for name, (row, expect) in rows.items():
+                    cur.execute(
+                        "update wiselink.secret set nonce = %s, ciphertext = %s, key_version = %s, "
+                        "updated_at = now() where name = %s and key_version = %s returning name",
+                        (row.nonce, row.ciphertext, row.key_version, name, expect),
+                    )
+                    if not cur.fetchall():
+                        raise SecretStoreError(f"{name} session changed during rotation; nothing was changed")
+        except self._psycopg.Error as e:
+            raise LedgerError(f"database error ({type(e).__name__})") from e
 
     def ledger_rows(self, keys: list[str], instants: list[datetime]) -> list[LedgerRow]:
         if not keys and not instants:
@@ -265,10 +315,18 @@ class PostgresStore:
             (sha256_hex,),
         )
 
-    def prune_inbox(self, before: datetime) -> int:
+    def prune_inbox(self, before: datetime, hard_before: datetime) -> int:
+        """Delete inbox rows older than ``before`` that the ledger has
+        finished with (synced or rejected), and any row older than
+        ``hard_before`` (audit A2-4)."""
         try:
             with self._conn.cursor() as cur:
-                cur.execute("delete from wiselink.inbox where measured_at < %s", (before,))
+                cur.execute(
+                    "delete from wiselink.inbox i where i.measured_at < %(hard)s or (i.measured_at < %(before)s "
+                    "and exists (select 1 from wiselink.ledger l where l.measured_at = i.measured_at "
+                    "and l.status in ('synced', 'rejected')))",
+                    {"before": before, "hard": hard_before},
+                )
                 return cur.rowcount or 0
         except self._psycopg.Error as e:
             raise LedgerError(f"database error ({type(e).__name__})") from e
