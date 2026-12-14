@@ -1,0 +1,89 @@
+# Scheduled sync (SPEC FR-1, ADR-0001).
+# No third-party actions: checkout and Python setup are plain shell, so the
+# only code that runs with secrets is this repo plus hash-pinned PyPI packages.
+name: sync
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # hourly at :17 (UTC)
+    - cron: "41 6 1 * *"   # monthly keepalive (ADR-0001)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Plan only, write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiselink-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 * * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production   # secrets live here; restricted to the default branch
+    steps:
+      - name: Check out this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
+            fetch -q --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Install (hash-pinned)
+        run: |
+          python3 --version
+          python3 -m venv .venv
+          .venv/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps -r requirements.lock
+          # The package itself is run from source (PYTHONPATH) so no unpinned build backend is fetched.
+      - name: Sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WISELINK_ENCRYPTION_KEY: ${{ secrets.WISELINK_ENCRYPTION_KEY }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+          DATABASE_SSL_ROOT_CERT: ${{ vars.DATABASE_SSL_ROOT_CERT || secrets.DATABASE_SSL_ROOT_CERT }}
+          TIMEZONE: ${{ vars.TIMEZONE }}
+          LOOKBACK_HOURS: ${{ vars.LOOKBACK_HOURS }}
+          BACKFILL_DAYS: ${{ vars.BACKFILL_DAYS }}
+          MAX_UPLOADS_PER_RUN: ${{ vars.MAX_UPLOADS_PER_RUN }}
+          WISELINK_SOURCE: ${{ vars.WISELINK_SOURCE }}
+          RELAY_STALE_HOURS: ${{ vars.RELAY_STALE_HOURS }}
+          WYZE_MASS_UNIT: ${{ vars.WYZE_MASS_UNIT }}
+          WYZE_SCALE_MODEL: ${{ vars.WYZE_SCALE_MODEL }}
+          WYZE_FAMILY_MEMBER_ID: ${{ vars.WYZE_FAMILY_MEMBER_ID }}
+          LOG_LEVEL: ${{ vars.LOG_LEVEL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PYTHONPATH: src
+        run: |
+          if [ "${DRY_RUN}" = "true" ]; then
+            .venv/bin/python -m wiselink sync --dry-run
+          else
+            .venv/bin/python -m wiselink sync
+          fi
+
+  keepalive:
+    # Public repos have schedules disabled after 60 days without repo activity.
+    # Re-enabling the workflow through the API keeps it scheduled.
+    if: github.event.schedule == '41 6 1 * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable sync workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X PUT \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/sync.yml/enable"
+          echo "sync workflow re-enabled"

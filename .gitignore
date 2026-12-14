@@ -1,0 +1,30 @@
+.env
+.env.*
+!.env.example
+*.json.tokens
+garmin_tokens.json
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.keystore
+*.jks
+
+# Relay signing key setup files (README "Relay app signing key")
+relay-key.pem
+relay-cert.pem
+relay.p12
+relay.p12.b64
+*.p12
+*.pem
