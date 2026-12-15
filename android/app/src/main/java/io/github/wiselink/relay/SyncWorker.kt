@@ -70,6 +70,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val items = reader.weighIns(since, settings.origin)
             Uploader.post(settings.endpoint, token, Payload.toJson(items))
             settings.lastResult = "$now: sent ${items.size} weigh-in(s) from the last $LOOKBACK_DAYS days"
+            WyzeNudge.update(applicationContext, settings, items.maxOfOrNull { it.weight.time })
             Result.success()
         } catch (e: UploadException) {
             settings.lastResult = "$now: ${e.message}"

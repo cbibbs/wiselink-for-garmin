@@ -40,6 +40,15 @@ class RelaySettings(context: Context) {
         get() = prefs.getString("last_result", "Never run") ?: "Never run"
         set(v) = prefs.edit().putString("last_result", v).apply()
 
+    /** Daily "tap to sync Wyze" notification (WyzeNudge). */
+    var wyzeReminder: Boolean
+        get() = prefs.getBoolean("wyze_reminder", true)
+        set(v) = prefs.edit().putBoolean("wyze_reminder", v).apply()
+
+    var lastNudgeDay: String
+        get() = prefs.getString("last_nudge_day", "") ?: ""
+        set(v) = prefs.edit().putString("last_nudge_day", v).apply()
+
     val hasToken: Boolean get() = prefs.contains("token_ct")
 
     private fun key(): SecretKey {
