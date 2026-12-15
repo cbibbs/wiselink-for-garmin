@@ -74,3 +74,12 @@ Wyze app ─► Health Connect ─► WiseLink Relay (Android app, hourly)
 - Supply chain: the APK is built in CI from this repo on GitHub's runner (which
   ships the Android SDK), with Gradle dependency verification. The Edge
   Function pins its one import by exact version.
+
+## Update (2026-12-14): Wyze writes only when opened
+
+Testing showed the Wyze app writes a weigh-in to Health Connect only when the
+app is opened, even with background location, nearby devices and unrestricted
+battery allowed. Relay 0.3.0 adds a daily reminder notification after 6 AM
+when Health Connect has no Wyze reading from today; tapping it opens Wyze and
+schedules two follow-up syncs. Android does not let a background app open
+another app, so a tap is the least the user can do.

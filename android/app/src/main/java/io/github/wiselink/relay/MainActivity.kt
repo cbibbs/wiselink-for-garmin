@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = RelaySettings(this)
+        askForReminderNotifications()
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
@@ -249,6 +250,17 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }
             }
+    }
+
+    // Android 13+: the daily "tap to sync Wyze" reminder needs this. Ask once;
+    // it can be turned off later in the app's notification settings.
+    private fun askForReminderNotifications() {
+        val prefs = getSharedPreferences("relay_ui", MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT < 33 || WyzeNudge.canNotify(this) || prefs.getBoolean("asked_notify", false)) {
+            return
+        }
+        prefs.edit().putBoolean("asked_notify", true).apply()
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
     }
 
     override fun onResume() {
@@ -372,6 +384,7 @@ class MainActivity : ComponentActivity() {
         }
         settings.endpoint = url
         settings.origin = pkg.ifEmpty { RelaySettings.DEFAULT_ORIGIN }
+        if (settings.origin != RelaySettings.DEFAULT_ORIGIN) WyzeNudge.cancel(this)
         if (tok.isNotEmpty()) settings.saveToken(tok)
         token.setText("")
         token.hint = "Token saved (paste a new one only to replace it)"

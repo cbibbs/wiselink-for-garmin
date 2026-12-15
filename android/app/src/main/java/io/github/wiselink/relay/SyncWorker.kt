@@ -70,6 +70,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val items = reader.weighIns(since, settings.origin)
             Uploader.post(settings.endpoint, token, Payload.toJson(items))
             settings.lastResult = "$now: sent ${items.size} weigh-in(s) from the last $LOOKBACK_DAYS days"
+            try { // the reminder must never fail an upload that already succeeded
+                WyzeNudge.update(applicationContext, settings, items.maxOfOrNull { it.weight.time })
+            } catch (t: Throwable) {
+                settings.lastResult += " (reminder skipped: ${t.javaClass.simpleName})"
+            }
             Result.success()
         } catch (e: UploadException) {
             settings.lastResult = "$now: ${e.message}"

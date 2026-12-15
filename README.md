@@ -201,6 +201,14 @@ app could claim a link and receive the token.
 3. Tap **Sync now**. "Last sync" should say how many weigh-ins were sent.
    `wiselink status` on your computer shows the relay's last check-in.
 
+**Wyze only writes to Health Connect when its app is opened.** A weigh-in
+stays in the Wyze app until then, however its battery and location settings
+are set. So from 6 AM, if no Wyze reading from today has reached Health
+Connect, the relay shows one notification a day: **Weighed in today? Tap to
+open Wyze**. Tapping it opens Wyze and the relay syncs again 2 and 8 minutes
+later. Allow notifications when the app asks; turn the reminder off in
+Android's notification settings for WiseLink Relay.
+
 The scale app is `com.hualai` (the Wyze app) by default; **Enter manually** >
 **Find scale app** lists which apps wrote weights if you need another.
 
