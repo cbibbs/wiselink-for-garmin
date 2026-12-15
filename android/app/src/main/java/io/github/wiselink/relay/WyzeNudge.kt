@@ -36,14 +36,14 @@ object WyzeNudge {
     /** Called by each sync with the newest Wyze reading time (or null). */
     fun update(ctx: Context, settings: RelaySettings, latestWyze: Instant?, now: Instant = Instant.now()) {
         val zone = ZoneId.systemDefault()
-        val today = LocalDate.ofInstant(now, zone)
-        val hasToday = latestWyze != null && !LocalDate.ofInstant(latestWyze, zone).isBefore(today)
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        if (hasToday) {
-            nm.cancel(NOTIFICATION_ID)
+        // atZone, not LocalDate.ofInstant: that one needs API 34 (minSdk is 29).
+        val today: LocalDate = now.atZone(zone).toLocalDate()
+        val hasToday = latestWyze != null && !latestWyze.atZone(zone).toLocalDate().isBefore(today)
+        if (hasToday || !settings.wyzeReminder || settings.origin != RelaySettings.DEFAULT_ORIGIN) {
+            cancel(ctx)
             return
         }
-        if (!settings.wyzeReminder || settings.origin != RelaySettings.DEFAULT_ORIGIN) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (now.atZone(zone).toLocalTime().isBefore(REMIND_AFTER)) return
         if (settings.lastNudgeDay == today.toString()) return
         if (!canNotify(ctx)) return
@@ -63,6 +63,10 @@ object WyzeNudge {
             .build()
         nm.notify(NOTIFICATION_ID, n)
         settings.lastNudgeDay = today.toString()
+    }
+
+    fun cancel(ctx: Context) {
+        ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
     }
 
     fun canNotify(ctx: Context): Boolean =
@@ -96,8 +100,13 @@ object WyzeNudge {
 class OpenWyzeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WyzeNudge.scheduleFollowUps(this)
-        packageManager.getLaunchIntentForPackage(RelaySettings.DEFAULT_ORIGIN)?.let { startActivity(it) }
+        // Only while the relay still reads Wyze; otherwise the reminder is stale.
+        if (RelaySettings(this).origin == RelaySettings.DEFAULT_ORIGIN) {
+            WyzeNudge.scheduleFollowUps(this)
+            packageManager.getLaunchIntentForPackage(RelaySettings.DEFAULT_ORIGIN)?.let { startActivity(it) }
+        } else {
+            WyzeNudge.cancel(this)
+        }
         finish()
     }
 }

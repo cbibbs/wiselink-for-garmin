@@ -384,6 +384,7 @@ class MainActivity : ComponentActivity() {
         }
         settings.endpoint = url
         settings.origin = pkg.ifEmpty { RelaySettings.DEFAULT_ORIGIN }
+        if (settings.origin != RelaySettings.DEFAULT_ORIGIN) WyzeNudge.cancel(this)
         if (tok.isNotEmpty()) settings.saveToken(tok)
         token.setText("")
         token.hint = "Token saved (paste a new one only to replace it)"
