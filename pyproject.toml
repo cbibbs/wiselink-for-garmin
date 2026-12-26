@@ -12,7 +12,7 @@ requires-python = ">=3.12,<3.15"
 dependencies = [
   "wyze-sdk==2.3.18",
   "garminconnect==0.3.22",
-  "psycopg[binary]==3.3.10",
+  "psycopg[binary]==3.3.11",
   "pycryptodomex==3.24.2",
 ]
 
