@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12,<3.15"
 dependencies = [
-  "wyze-sdk==2.3.18",
+  "wyze-sdk==2.3.19",
   "garminconnect==0.3.22",
   "psycopg[binary]==3.3.10",
   "pycryptodomex==3.24.2",
